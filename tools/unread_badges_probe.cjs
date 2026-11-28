@@ -8,15 +8,23 @@ const { test } = require('node:test');
 const root = path.resolve(__dirname, '..');
 const native = readFileSync(path.join(root, 'src-tauri/src/services/webview.rs'), 'utf8');
 const raw = name => native.match(new RegExp(`const ${name}: &str = r#"([\\s\\S]*?)"#;`))[1];
-const nativePoller = readFileSync(path.join(root, 'src-tauri/src/services/badges.rs'), 'utf8');
-const poll = nativePoller.match(/const BADGE_POLL_SCRIPT: &str = r#"([\s\S]*?)"#;/)[1];
+const preamble = readFileSync(path.join(root, 'src-tauri/src/recipe_preamble.js'), 'utf8');
+const poll = readFileSync(path.join(root, 'src-tauri/src/service_badge_poll.js'), 'utf8');
 const bridgePath = path.join(root, 'src-tauri/src/service_badges.js');
 const bridge = existsSync(bridgePath) ? readFileSync(bridgePath, 'utf8') : '';
 const badgeNative = readFileSync(path.join(root, 'src-tauri/src/service_badges.rs'), 'utf8');
 const githubFallback = badgeNative.match(/const GITHUB_BADGE_FALLBACK_JS: &str = r#"([\s\S]*?)"#;/)?.[1] ?? '';
 
-function environment({ loading = false, counts = {}, title = '', meta = null, nativeMarker = false } = {}) {
+function environment({ loading = false, counts = {}, title = '', meta = null, nativeMarker = false, observe = true } = {}) {
   const intervals = [];
+  const observers = [];
+  class Observer {
+    constructor(callback) { this.callback = callback; observers.push(this); }
+    observe(target, options) { this.target = target; this.options = options; this.connected = true; }
+    disconnect() { this.connected = false; }
+    takeRecords() { return []; }
+    notify() { if (this.connected) this.callback([{}]); }
+  }
   const listeners = new Map();
   const document = {
     readyState: loading ? 'loading' : 'complete', title,
@@ -29,17 +37,25 @@ function environment({ loading = false, counts = {}, title = '', meta = null, na
     querySelectorAll: selector => counts[selector] ?? [],
     addEventListener: (name, cb) => listeners.set(name, cb),
   };
-  const window = { navigator: {}, onload() {}, isTauri: nativeMarker };
+  document.body = { nodeType: 1, ownerDocument: document, isConnected: true };
+  const window = { navigator: {}, onload() {}, isTauri: nativeMarker,
+    addEventListener: (name, cb) => listeners.set(name, cb),
+  };
   const context = vm.createContext({ window, navigator: window.navigator, document,
     setInterval: cb => { intervals.push(cb); return intervals.length; },
-    clearInterval() {}, console: { warn() {} }, location: { origin: 'https://example.test' } });
+    clearInterval() {}, MutationObserver: observe ? Observer : undefined, console: { warn() {} }, location: { origin: 'https://example.test' } });
   const run = script => vm.runInContext(script, context, { timeout: 2000 });
   run(bridge);
   run(raw('IPC_SHIM_JS'));
-  return { window, document, counts, intervals, run,
-    recipe(name, pinned = true) { run(raw('RECIPE_PREAMBLE') + (pinned && name === 'github' ? githubFallback : '') + readFileSync(path.join(__dirname, 'fixtures/badges', `${name}.js`), 'utf8') + raw('RECIPE_SUFFIX')); },
+  run(poll);
+  return { window, document, counts, intervals, observers, run,
+    event(name, attributes = {}) { listeners.get(name)?.({ type: name, ...attributes }); },
+    useRecipe(source) { run(preamble + source + raw('RECIPE_SUFFIX')); },
+    recipe(name, pinned = true) { run(preamble + (pinned && name === 'github' ? githubFallback : '') + readFileSync(path.join(__dirname, 'fixtures/badges', `${name}.js`), 'utf8') + raw('RECIPE_SUFFIX')); },
     ready(value = meta) { meta = value; document.readyState = 'interactive'; listeners.get('DOMContentLoaded')?.(); },
-    tick() { run(poll); },
+    tick(ack = null, foreground = false, delivery = true) {
+      return JSON.parse(JSON.stringify(window.__pakePollBadges(ack, foreground, delivery)));
+    },
     badge() { return JSON.parse(JSON.stringify(window.__pakeBadge)); },
   };
 }
@@ -83,7 +99,7 @@ test('a page that does not call the standard API keeps the recipe fallback', () 
 
 test('recipe loops run on host polls without creating renderer timers', () => {
   const e = environment();
-  e.run(raw('RECIPE_PREAMBLE') + 'module.exports = F => { let count = 0; F.loop(() => F.setBadge(++count)); };' + raw('RECIPE_SUFFIX'));
+  e.run(preamble + 'module.exports = F => { let count = 0; F.loop(() => F.setBadge(++count)); };' + raw('RECIPE_SUFFIX'));
   assert.equal(e.window.__pakeUnread, 1);
   assert.equal(e.intervals.length, 0);
   e.tick();
@@ -92,7 +108,7 @@ test('recipe loops run on host polls without creating renderer timers', () => {
 
 test('recipe counts retain direct/indirect components and clear both on read', () => {
   const e = environment();
-  e.run(raw('RECIPE_PREAMBLE') + 'module.exports = F => F.setBadge(4, 7);' + raw('RECIPE_SUFFIX'));
+  e.run(preamble + 'module.exports = F => F.setBadge(4, 7);' + raw('RECIPE_SUFFIX'));
   assert.deepEqual(e.badge(), { direct: 4, indirect: 7 });
   assert.equal(e.window.__pakeUnread, 11);
   e.window.Ferdium.setBadge(0, 0);
@@ -102,7 +118,7 @@ test('recipe counts retain direct/indirect components and clear both on read', (
 
 test('malformed recipe counts stay finite and independently bounded', () => {
   const e = environment();
-  e.run(raw('RECIPE_PREAMBLE') + 'module.exports = F => F.setBadge(-9, "20000000000000000000000000000");' + raw('RECIPE_SUFFIX'));
+  e.run(preamble + 'module.exports = F => F.setBadge(-9, "20000000000000000000000000000");' + raw('RECIPE_SUFFIX'));
   assert.deepEqual(e.badge(), { direct: 0, indirect: 1_000_000 });
   e.window.Ferdium.setBadge(Infinity, 'garbage');
   assert.deepEqual(e.badge(), { direct: 0, indirect: 0 });
@@ -206,4 +222,114 @@ test('fresh documents do not inherit a previous page standard badge', () => {
   const second = environment();
   assert.equal(second.window.__pakeAppBadge, undefined);
   assert.equal(second.window.__pakeUnread, 0);
+});
+
+test('legacy callbacks keep immediate registration, order and repeated hidden execution', () => {
+  const e = environment();
+  e.useRecipe(`module.exports = F => {
+    window.order = '';
+    const repeated = () => { window.order += 'a'; };
+    F.loop(repeated);
+    F.loop(repeated);
+    F.loop(() => { window.order += 'b'; });
+  };`);
+  assert.equal(e.window.order, 'aab');
+  for (let i = 0; i < 8; i++) e.tick(null, false, false);
+  assert.equal(e.window.order, 'aab'.repeat(9));
+  assert.equal(e.intervals.length, 0);
+});
+
+test('custom recipe declarations do not collide with scheduler state', () => {
+  const e = environment();
+  e.useRecipe(`var interval = 20;
+    const loops = ['recipe state'];
+    const document = { extra: 1 };
+    function run() { return interval + loops.length + document.extra; }
+    module.exports = F => F.loop(() => F.setBadge(run()));`);
+  assert.deepEqual(e.badge(), { direct: 22, indirect: 0 });
+  assert.equal(e.tick().u, 22);
+});
+
+test('a scoped watch wakes for relevant DOM activity and reconnects after target replacement', () => {
+  const e = environment();
+  const root = () => ({ nodeType: 1, ownerDocument: e.document, isConnected: true });
+  e.window.badgeNode = root();
+  e.useRecipe(`module.exports = F => {
+    window.runs = 0;
+    F.watchBadge(() => { window.runs++; F.setBadge(window.currentCount || 0); },
+      {target: () => window.badgeNode, attributes: ['aria-label']});
+  };`);
+  e.tick();
+  assert.equal(e.window.runs, 2);
+  assert.equal(e.observers.at(-1).target, e.window.badgeNode);
+  assert.deepEqual(Array.from(e.observers.at(-1).options.attributeFilter), ['aria-label']);
+  e.tick(); e.tick();
+  assert.equal(e.window.runs, 2);
+  const original = e.observers.at(-1);
+  e.window.currentCount = 3;
+  original.notify();
+  assert.equal(original.connected, false);
+  assert.equal(e.tick().u, 3);
+  assert.equal(e.window.runs, 3);
+  e.window.badgeNode.isConnected = false;
+  e.window.badgeNode = root();
+  e.tick();
+  assert.equal(e.window.runs, 4);
+  assert.equal(e.observers.at(-1).target, e.window.badgeNode);
+  assert.equal(e.intervals.length, 0);
+});
+
+test('unobservable watches back off only when background delivery is unnecessary', () => {
+  for (const observe of [true, false]) {
+    const e = environment({ observe });
+    e.useRecipe(`module.exports = F => {
+      window.runs = 0;
+      F.watchBadge(() => window.runs++, {target: () => document.body});
+    };`);
+    for (let i = 0; i < 12; i++) e.tick(null, false, false);
+    assert(e.window.runs > 1 && e.window.runs < 13);
+    assert.equal(e.observers.length, 0);
+    const before = e.window.runs;
+    for (let i = 0; i < 5; i++) e.tick(null, false, true);
+    assert.equal(e.window.runs - before, 5);
+    e.tick(null, true, false);
+    assert.equal(e.window.runs - before, 6);
+  }
+});
+
+test('observer shutdown and page restoration preserve a single registration', () => {
+  const e = environment();
+  e.window.badgeNode = { nodeType: 1, ownerDocument: e.document, isConnected: true };
+  e.useRecipe(`module.exports = F => {
+    window.runs = 0;
+    window.unwatch = F.watchBadge(() => window.runs++, {target: () => window.badgeNode});
+  };`);
+  e.tick();
+  e.window.__pakeStopRecipeObservers();
+  assert.equal(e.observers.some(observer => observer.connected), false);
+  assert.equal(e.window.runs, 2);
+  e.tick();
+  assert.equal(e.window.runs, 3);
+  e.event('pagehide', { persisted: true });
+  assert.equal(e.observers.some(observer => observer.connected), false);
+  e.tick();
+  assert.equal(e.window.runs, 4);
+  e.window.unwatch();
+  e.tick();
+  assert.equal(e.window.runs, 4);
+  assert.equal(e.observers.some(observer => observer.connected), false);
+});
+
+test('stable badge snapshots are acknowledged independently of notification draining', async () => {
+  const e = environment();
+  e.window.__pakeSetBadge(3, 4);
+  assert.deepEqual(e.tick(), { u: 7, b: { direct: 3, indirect: 4 } });
+  assert.equal(e.tick('7,3,4,'), null);
+  new e.window.Notification('New message', {body: 'fixture'});
+  assert.deepEqual(e.tick('7,3,4,'), { n: [{title: 'New message', body: 'fixture'}] });
+  assert.equal(e.tick('7,3,4,'), null);
+  await e.window.navigator.clearAppBadge();
+  assert.deepEqual(e.tick('7,3,4,'), { u: 7, b: { direct: 3, indirect: 4 }, a: 0 });
+  assert.equal(e.tick('7,3,4,0'), null);
+  assert(e.tick(null), 'a new native epoch can request a full snapshot again');
 });

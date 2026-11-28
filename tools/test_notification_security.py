@@ -28,7 +28,7 @@ class NotificationSecurityTests(unittest.TestCase):
   def test_native_poller_rechecks_bounds_rate_and_authoritative_source(self):
     source = read_orchestration_sources(ROOT)
     poller = source.split("fn apply_poll", 1)[1]
-    self.assertIn("document.1 = url.host_str()", source)
+    self.assertIn("host: url.host_str()", source)
     self.assertIn("page_badges.navigate(payload.url())", source)
     self.assertNotIn("snapshot.get(\"host\")", poller)
     for guard in ("res.len() > 64 * 1024", "arr.iter().take(8)", "notification_budget",

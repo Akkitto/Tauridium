@@ -16,37 +16,62 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, EventTarget, Manager, Webview};
 
-const BADGE_POLL_SCRIPT: &str = r#"(function(){
-    try { window.__pakeRunRecipeLoops?.(); } catch (_) {}
-    const queue = window.__pakeNotifQueue;
-    window.__pakeNotifQueue = [];
-    return {
-        u: Math.max(0, parseInt(window.__pakeUnread) || 0),
-        b: window.__pakeBadge,
-        a: window.__pakeAppBadge,
-        n: Array.isArray(queue) ? queue.slice(0, 8).map(function(value) {
-            return {
-                title: String(value.title || '').slice(0, 160),
-                body: String(value.body || '').slice(0, 1024)
-            };
-        }) : []
-    };
-})()"#;
-
 // Coalesce callbacks arriving together without delaying notification delivery.
 const BATCH_DELAY: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 pub(super) struct BadgeView {
-    document: Mutex<(u64, Option<String>)>,
+    document: Mutex<BadgeDocument>,
+    has_recipe: bool,
     evaluating: AtomicBool,
 }
 
+#[derive(Default)]
+struct BadgeDocument {
+    generation: u64,
+    host: Option<String>,
+    acknowledged: Option<BadgeAcknowledgement>,
+}
+
+struct BadgeAcknowledgement {
+    epoch: u64,
+    indirect: bool,
+    key: String,
+}
+
+impl BadgeDocument {
+    fn poll_script(
+        &self,
+        epoch: u64,
+        indirect: bool,
+        foreground: bool,
+        delivery: bool,
+        interval_ms: u128,
+    ) -> String {
+        let key = self
+            .acknowledged
+            .as_ref()
+            .filter(|ack| ack.epoch == epoch && ack.indirect == indirect)
+            .map_or_else(|| "null".to_owned(), |ack| format!("{:?}", ack.key));
+        format!("window.__pakePollBadges?.({key},{foreground},{delivery},{interval_ms}) ?? null")
+    }
+}
+
 impl BadgeView {
+    pub(super) fn new(has_recipe: bool) -> Self {
+        Self {
+            has_recipe,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn navigate(&self, url: &tauri::Url) {
         let mut document = self.document.lock().unwrap();
-        document.0 = document.0.wrapping_add(1);
-        document.1 = url.host_str().map(str::to_owned);
+        *document = BadgeDocument {
+            generation: document.generation.wrapping_add(1),
+            host: url.host_str().map(str::to_owned),
+            acknowledged: None,
+        };
     }
 
     #[cfg(windows)]
@@ -320,15 +345,52 @@ pub(crate) fn start_badge_poller(app: AppHandle) {
     });
 }
 
+pub(crate) fn stop_recipe_observers(app: &AppHandle) {
+    let owner = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || {
+        let state = owner.state::<AppState>();
+        let views: Vec<_> = {
+            let badges = state.badges.state.lock().unwrap();
+            if badges.interval.is_some() {
+                return;
+            }
+            badges
+                .views
+                .values()
+                .filter(|view| view.badge.has_recipe)
+                .map(|view| view.webview.clone())
+                .collect()
+        };
+        for webview in views {
+            #[cfg(windows)]
+            if super::suspension::windows::blocks_background_script(webview.label()) {
+                continue;
+            }
+            if let Err(error) = webview.eval("window.__pakeStopRecipeObservers?.()") {
+                eprintln!("Unable to stop a recipe observer: {error}");
+            }
+        }
+    }) {
+        eprintln!("Unable to dispatch recipe observer shutdown: {error}");
+    }
+}
+
 fn poll_views(app: &AppHandle, epoch: u64) {
     let state = app.state::<AppState>();
-    let views = {
+    let (views, interval) = {
         let badges = state.badges.state.lock().unwrap();
         if badges.epoch != epoch {
             return;
         }
-        badges.views.clone()
+        let Some(interval) = badges.interval else {
+            return;
+        };
+        (badges.views.clone(), interval)
     };
+    let exposed = app.get_window("main").is_some_and(|window| {
+        window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true)
+    });
+    let selected = state.active.lock().unwrap().clone();
     for (
         id,
         PollTarget {
@@ -344,9 +406,29 @@ fn poll_views(app: &AppHandle, epoch: u64) {
         let Some(evaluation) = view.reserve() else {
             continue;
         };
-        let document = view.document.lock().unwrap().0;
+        let flags = state
+            .flags
+            .lock()
+            .unwrap()
+            .get(&id)
+            .copied()
+            .unwrap_or_default();
+        let foreground = exposed && selected.as_deref() == Some(id.as_str());
+        let (document, script) = {
+            let current = view.document.lock().unwrap();
+            (
+                current.generation,
+                current.poll_script(
+                    epoch,
+                    flags.indirect_badge,
+                    foreground,
+                    flags.badge || (flags.notif && !flags.muted),
+                    interval.as_millis(),
+                ),
+            )
+        };
         let app = app.clone();
-        if let Err(error) = webview.eval_with_callback(BADGE_POLL_SCRIPT, move |res| {
+        if let Err(error) = webview.eval_with_callback(script, move |res| {
             apply_poll(&app, &id, evaluation.view(), epoch, document, &res);
             #[cfg(windows)]
             super::suspension::windows::badge_poll_finished(&id, evaluation.view());
@@ -364,7 +446,7 @@ fn apply_poll(
     document: u64,
     res: &str,
 ) {
-    if res.len() > 64 * 1024 {
+    if res.len() > 64 * 1024 || res == "null" {
         return;
     }
     let Ok(snapshot) = serde_json::from_str::<Value>(res) else {
@@ -378,8 +460,8 @@ fn apply_poll(
     if !badges.current(id, view, epoch) {
         return;
     }
-    let source = view.document.lock().unwrap();
-    if source.0 != document {
+    let mut source = view.document.lock().unwrap();
+    if source.generation != document {
         return;
     }
     let flags = state
@@ -389,9 +471,16 @@ fn apply_poll(
         .get(id)
         .copied()
         .unwrap_or_default();
-    let unread = service_badges::unread(&snapshot, flags.indirect_badge);
-    if badges.set_count(id, unread) {
-        state.badges.schedule(&mut badges);
+    if snapshot.get("u").is_some() {
+        let unread = service_badges::unread(&snapshot, flags.indirect_badge);
+        if badges.set_count(id, unread) {
+            state.badges.schedule(&mut badges);
+        }
+        source.acknowledged = Some(BadgeAcknowledgement {
+            epoch,
+            indirect: flags.indirect_badge,
+            key: service_badges::snapshot_key(&snapshot),
+        });
     }
     let arr = snapshot
         .get("n")
@@ -400,7 +489,7 @@ fn apply_poll(
     let Some(arr) = arr.filter(|_| flags.notif && !flags.muted) else {
         return;
     };
-    let source_host = source.1.clone();
+    let source_host = source.host.clone();
     drop(source);
     drop(badges);
     let private = state
@@ -525,17 +614,42 @@ mod tests {
     }
 
     #[test]
+    fn acknowledgement_is_scoped_to_preference_and_epoch() {
+        let view = BadgeView::default();
+        let mut document = view.document.lock().unwrap();
+        document.acknowledged = Some(BadgeAcknowledgement {
+            epoch: 10,
+            indirect: false,
+            key: "7,3,4,".into(),
+        });
+        assert!(document
+            .poll_script(10, false, true, true, 2000)
+            .contains("\"7,3,4,\""));
+        assert!(document
+            .poll_script(10, true, true, true, 2000)
+            .contains("(null,"));
+        assert!(document
+            .poll_script(11, false, true, true, 2000)
+            .contains("(null,"));
+        drop(document);
+        view.navigate(&"https://fixture.test".parse().unwrap());
+        assert!(view.document.lock().unwrap().acknowledged.is_none());
+    }
+
+    #[test]
     fn navigation_keeps_one_evaluation_in_flight_and_refreshes_its_source() {
         let view = Arc::new(BadgeView::default());
         view.navigate(&"https://original.test/home".parse().unwrap());
-        let old = view.document.lock().unwrap().clone();
+        let old = view.document.lock().unwrap();
+        let (old_generation, old_host) = (old.generation, old.host.clone());
+        drop(old);
         let evaluation = view.reserve().unwrap();
         assert!(view.reserve().is_none());
         view.navigate(&"https://redirect.test/home".parse().unwrap());
-        let new = view.document.lock().unwrap().clone();
-        assert_ne!(old.0, new.0);
-        assert_eq!(old.1.as_deref(), Some("original.test"));
-        assert_eq!(new.1.as_deref(), Some("redirect.test"));
+        let new = view.document.lock().unwrap();
+        assert_ne!(old_generation, new.generation);
+        assert_eq!(old_host.as_deref(), Some("original.test"));
+        assert_eq!(new.host.as_deref(), Some("redirect.test"));
         assert!(view.reserve().is_none());
         drop(evaluation);
         assert!(view.reserve().is_some());

@@ -12,14 +12,47 @@ An open chat can still contain unread messages; other chats can still be unread.
   explicit API, that signal takes precedence over recipe DOM estimates until the
   next page navigation. Sites must keep their reported state current.
 - Otherwise the immutable service recipe supplies direct and indirect counts.
-  Recipe initialization waits for the document to be parsed, then checks continue
-  periodically. The native poller samples the latest state every two seconds.
+  Recipe initialization waits for the document to be parsed. After that, the
+  native poller samples the latest state at the effective Performance setting
+  cadence. An unchanged sample keeps the last accepted count.
 - **Unread badge** controls whether the service appears in the sidebar/dock count.
   **Indirect message badge** additionally includes group/channel activity when the
   service reports it separately; off by default. Standard browser APIs provide a
   single total, so Tauridium cannot split that total into message categories.
 - Muted badges keep the existing global **Unread badges for muted services**
   preference. Notification popup settings remain independent of badge counts.
+
+## Badge-only recipe callbacks
+
+Keep using `Ferdium.loop` for callbacks with side effects or with inputs that
+require every scheduled check. It calls the callback at registration and on each
+existing host polling round, including for background services.
+
+For a badge derived from a small DOM container, Tauridium also supports
+`Ferdium.watchBadge(callback, options)`. It runs the callback immediately and
+returns a cleanup function. Pass a function that resolves the current element
+and list the attributes that affect the badge. Keep the callback limited to
+reading counts and calling `Ferdium.setBadge`.
+
+```js
+if (typeof Ferdium.watchBadge === "function") {
+  Ferdium.watchBadge(updateBadge, {
+    target: () => document.querySelector(".unread-indicator"),
+    attributes: ["data-count"],
+  });
+} else {
+  Ferdium.loop(updateBadge);
+}
+```
+
+Tauridium coalesces changes within the selected element until the next host
+round. A periodic check catches changes outside the observer, up to four host
+rounds apart and within 30 seconds when the host cadence permits it. If the
+scope is missing or unavailable, Tauridium uses every host round while the service
+is selected and visible or badge or notification delivery is enabled. For a
+background service with both delivery paths disabled, the interval grows after
+unchanged samples. The effective Performance settings still govern polling.
+When the callback cannot tolerate skipped checks, use `Ferdium.loop`.
 
 ## Telegram and Discord
 

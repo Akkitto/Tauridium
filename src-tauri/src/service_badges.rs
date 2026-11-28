@@ -30,6 +30,24 @@ fn bounded(value: Option<&Value>) -> i64 {
         .clamp(0, MAX_COUNT)
 }
 
+// A renderer can suppress a full reply only after native code accepts these
+// bounded values. Store the acknowledgement with the document and poll epoch.
+pub(crate) fn snapshot_key(snapshot: &Value) -> String {
+    let string = |value: Option<i64>| value.map(|value| value.to_string()).unwrap_or_default();
+    let components = snapshot.get("b").filter(|value| value.is_object());
+    let app_badge = snapshot
+        .get("a")
+        .and_then(Value::as_u64)
+        .map(|value| value.min(MAX_COUNT as u64) as i64);
+    format!(
+        "{},{},{},{}",
+        bounded(snapshot.get("u")),
+        string(components.map(|value| bounded(value.get("direct")))),
+        string(components.map(|value| bounded(value.get("indirect")))),
+        string(app_badge)
+    )
+}
+
 pub(crate) fn unread(snapshot: &Value, include_indirect: bool) -> i64 {
     // A website's standard API is authoritative, even when it explicitly clears.
     // That API supplies one total, not a direct/indirect classification.

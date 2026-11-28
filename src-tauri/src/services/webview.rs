@@ -145,26 +145,7 @@ fn dark_reader_init(o: DarkOpts) -> String {
     )
 }
 
-const RECIPE_PREAMBLE: &str = r#"(function(){
-  function startRecipe(){
-  try {
-    var module = { exports: {} };
-    var exports = module.exports;
-    var __dirname = '';
-    function require(m){ if(m==='path') return { join: function(){ return Array.prototype.slice.call(arguments).join('/'); } }; return {}; }
-    var recipeLoops = [];
-  window.__pakeRunRecipeLoops = function(){
-    recipeLoops.forEach(function(callback){ try{callback();}catch(e){} });
-  };
-  var Ferdium = {
-      setBadge: function(direct, indirect){ window.__pakeSetBadge(direct, indirect); },
-      safeParseInt: function(v){ var n=parseInt(v,10); return isNaN(n)?0:n; },
-      injectCSS: function(){}, injectJSUnsafe: function(){},
-      setDialogTitle: function(){}, handleDarkMode: function(){},
-      loop: function(cb){ recipeLoops.push(cb); try{cb();}catch(e){} }
-    };
-    window.Ferdium = Ferdium;
-"#;
+const RECIPE_PREAMBLE: &str = include_str!("../recipe_preamble.js");
 const RECIPE_SUFFIX: &str = r#"
     if (typeof module.exports === 'function') module.exports(Ferdium, {});
   } catch(e){ console.warn('[pakeFerdium] recipe runtime error', e); }
@@ -494,6 +475,7 @@ pub(super) async fn create_service_webview(
             false
         })
         .initialization_script(include_str!("../service_badges.js"))
+        .initialization_script(include_str!("../service_badge_poll.js"))
         .initialization_script(IPC_SHIM_JS)
         .initialization_script(REMOTE_TAURI_COMPAT_JS)
         // Prevent duplicated keystrokes caused by duplicate native WKWebView `textInput` events (see Discord search).
@@ -550,7 +532,7 @@ pub(super) async fn create_service_webview(
     }
     // Ignore page events from a webview invalidated while it was being created.
     let sid_evt = service_id.to_string();
-    let badge_view = Arc::new(BadgeView::default());
+    let badge_view = Arc::new(BadgeView::new(runtime.is_some()));
     let page_badges = Arc::clone(&badge_view);
     let page_creation = creation.clone();
     #[cfg(windows)]

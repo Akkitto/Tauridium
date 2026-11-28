@@ -11,7 +11,7 @@ mod storage;
 pub(crate) mod suspension;
 mod webview;
 
-pub(crate) use badges::{publish_badges, start_badge_poller, Badges};
+pub(crate) use badges::{publish_badges, start_badge_poller, stop_recipe_observers, Badges};
 pub(crate) use creation::ServiceCreations;
 #[cfg(windows)]
 pub(crate) use lifecycle::refresh_inactive_service_visibility;

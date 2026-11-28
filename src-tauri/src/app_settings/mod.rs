@@ -165,6 +165,9 @@ pub(crate) fn persist_app_settings(
         state.badges.update_interval(after);
     }
     drop(cached);
+    if before.is_some() && after.is_none() {
+        crate::services::stop_recipe_observers(app);
+    }
     #[cfg(windows)]
     if visibility_changed {
         crate::services::refresh_inactive_service_visibility(app, state);

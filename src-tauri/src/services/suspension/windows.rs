@@ -311,6 +311,18 @@ fn remove(label: &str) {
     drop(removed);
 }
 
+pub(in crate::services) fn blocks_background_script(label: &str) -> bool {
+    if LIVE_MONITORS.load(Ordering::Relaxed) == 0 {
+        return false;
+    }
+    DRIVER.with_borrow(|driver| {
+        driver
+            .views
+            .get(label)
+            .is_some_and(|view| view.phase.get() != Phase::Running)
+    })
+}
+
 pub(in crate::services) fn skip_badge_poll(label: &str) -> bool {
     if LIVE_MONITORS.load(Ordering::Relaxed) == 0 {
         return false;
