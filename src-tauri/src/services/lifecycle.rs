@@ -1,13 +1,14 @@
 //! Service creation, activation, geometry, suspension and closure.
 
+use super::creation::Creation;
 use super::storage::sandbox_for_service;
 use super::webview::{create_service_webview, DarkSettings};
 use crate::{
     app_settings::performance::PerformanceMode, download_toast, reposition_active, service_menu,
     window_chrome, AppState, MAX_SIDEBAR_W, MIN_RUNTIME_SIDEBAR_W,
 };
-use std::collections::HashSet;
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, State, Wry};
+use std::{collections::HashSet, sync::atomic::Ordering};
+use tauri::{AppHandle, Emitter, EventTarget, LogicalPosition, LogicalSize, Manager, State, Wry};
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -146,12 +147,56 @@ pub(super) fn activate_service_webview(
         }
     }
     if activated {
-        state.preloading.lock().unwrap().remove(service_id);
         *state.active.lock().unwrap() = Some(service_id.to_string());
         download_toast::restack(app);
         service_menu::restack(app);
     }
     activated
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum PreloadOutcome {
+    Complete,
+    Deferred,
+}
+
+fn window_exposed(window: &tauri::Window) -> bool {
+    window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true)
+}
+
+pub(crate) fn publish_preload_exposure(window: &tauri::Window) {
+    let exposed = window_exposed(window);
+    let app = window.app_handle();
+    let state = app.state::<AppState>();
+    if state.preload_exposed.swap(exposed, Ordering::Relaxed) != exposed {
+        let _ = app.emit_to(
+            EventTarget::webview("main"),
+            "service-preload-exposure",
+            exposed,
+        );
+    }
+}
+
+pub(super) fn automatic_preload_blocked(
+    state: &AppState,
+    window: &tauri::Window,
+    service_id: &str,
+) -> Option<PreloadOutcome> {
+    if !state.known_services.lock().unwrap().contains(service_id) {
+        return Some(PreloadOutcome::Complete);
+    }
+    let settings = state.settings.lock().unwrap();
+    if PerformanceMode::from_settings(&settings) == PerformanceMode::Performance
+        || settings
+            .get("preloadServices")
+            .and_then(serde_json::Value::as_bool)
+            != Some(true)
+    {
+        return Some(PreloadOutcome::Complete);
+    }
+    drop(settings);
+    (!window_exposed(window)).then_some(PreloadOutcome::Deferred)
 }
 
 #[tauri::command]
@@ -160,83 +205,37 @@ pub(crate) async fn show_service(
     state: State<'_, AppState>,
     request: ServiceViewRequest,
 ) -> Result<(), String> {
-    let ServiceViewRequest {
-        service_id,
-        recipe_id,
-        custom_url,
-        team,
-        user_agent_pref,
-        open_links_externally,
-        workspace_id,
-        dark,
-    } = request;
-    let dark = dark.and_then(DarkSettings::into_opts);
-    let sandbox_id = sandbox_for_service(&state.settings.lock().unwrap(), &service_id);
+    let service_id = &request.service_id;
+    let win = app.get_window("main").ok_or("Main window not found")?;
+    let creation = state.creations.begin(service_id);
+    // Record the new intent before waiting for a preload of this service.
+    *state.desired_active.lock().unwrap() = Some(service_id.clone());
     state.download_workspaces.lock().unwrap().insert(
         service_id.clone(),
-        workspace_id.filter(|id| !id.trim().is_empty()),
+        request
+            .workspace_id
+            .clone()
+            .filter(|id| !id.trim().is_empty()),
     );
-    let win = app.get_window("main").ok_or("Main window not found")?;
-    let label = format!("svc-{service_id}");
-    let sw = *state.sidebar_w.lock().unwrap();
-    let (pos, size) = service_rect(&win, sw)?;
-
-    // Record the requested service BEFORE any await so it guards against focus stealing
-    // if a newer switch arrives while this service is loading.
-    *state.desired_active.lock().unwrap() = Some(service_id.clone());
-
-    let exists = state.created.lock().unwrap().contains(&service_id);
-    if exists {
-        // Already loaded (or preloaded): only reposition it; no network fetch.
-        if let Some(wv) = app.get_webview(&label) {
-            let _ = wv.set_position(pos);
-            let _ = wv.set_size(size);
-        }
-    } else {
-        // Reserve creation: two rapid switches to the same new service would otherwise perform
-        // two add_child calls with the same label (an error). If already in progress, do not restart it.
-        let claim = {
-            let mut infl = state.inflight.lock().unwrap();
-            if infl.contains(&service_id) {
-                false
-            } else {
-                infl.insert(service_id.clone());
-                true
-            }
-        };
-        if claim {
-            let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-            let res = create_service_webview(
-                &state,
-                &win,
-                &app_data,
-                &service_id,
-                &recipe_id,
-                custom_url.as_deref(),
-                team.as_deref(),
-                user_agent_pref.as_deref(),
-                open_links_externally,
-                sandbox_id.as_deref(),
-                dark,
-                pos,
-                size,
-            )
-            .await;
-            state.inflight.lock().unwrap().remove(&service_id);
-            res?;
-        }
-    }
-
-    // A newer switch may have superseded this one while loading; in that case
-    // do NOT display this service, or it would steal focus from the currently requested service.
-    if state.desired_active.lock().unwrap().as_deref() != Some(service_id.as_str()) {
+    let _turn = creation.wait_turn().await;
+    if !creation.is_current()
+        || state.desired_active.lock().unwrap().as_deref() != Some(service_id.as_str())
+    {
         return Ok(());
     }
 
-    // Display the requested service and park every other loaded service off-screen while
-    // keeping it alive. If a background preload still owns creation, it will activate the
-    // webview on completion only when this service remains the latest requested target.
-    let _ = activate_service_webview(&app, &state, &service_id, pos, size);
+    let sw = *state.sidebar_w.lock().unwrap();
+    let (pos, size) = service_rect(&win, sw)?;
+    let exists = state.created.lock().unwrap().contains(service_id);
+    if !exists {
+        create_requested_webview(&state, &win, &request, &creation, false, size).await?;
+    }
+
+    if creation.is_current()
+        && state.desired_active.lock().unwrap().as_deref() == Some(service_id.as_str())
+    {
+        let _ = activate_service_webview(&app, &state, service_id, pos, size);
+    }
     Ok(())
 }
 
@@ -245,103 +244,63 @@ pub(crate) async fn preload_service(
     app: AppHandle,
     state: State<'_, AppState>,
     request: ServiceViewRequest,
-) -> Result<(), String> {
-    let ServiceViewRequest {
-        service_id,
-        recipe_id,
-        custom_url,
-        team,
-        user_agent_pref,
-        open_links_externally,
-        workspace_id: _,
-        dark,
-    } = request;
-    let dark = dark.and_then(DarkSettings::into_opts);
-    let sandbox_id = {
-        let settings = state.settings.lock().unwrap();
-        if PerformanceMode::from_settings(&settings) == PerformanceMode::Performance
-            || settings
-                .get("preloadServices")
-                .and_then(serde_json::Value::as_bool)
-                != Some(true)
-        {
-            return Ok(());
+    explicit_reload: Option<bool>,
+) -> Result<PreloadOutcome, String> {
+    let win = app.get_window("main").ok_or("Main window not found")?;
+    let automatic = explicit_reload != Some(true);
+    if automatic {
+        if let Some(outcome) = automatic_preload_blocked(&state, &win, &request.service_id) {
+            return Ok(outcome);
         }
-        sandbox_for_service(&settings, &service_id)
-    };
-    if state.created.lock().unwrap().contains(&service_id) {
-        return Ok(());
     }
-    // Reserve creation (see show_service) to prevent preload + switch from creating
-    // the same webview twice. If creation is already in progress, let the other operation finish.
-    {
-        let mut infl = state.inflight.lock().unwrap();
-        if infl.contains(&service_id) {
-            return Ok(());
-        }
-        infl.insert(service_id.clone());
+    let service_id = &request.service_id;
+    let creation = state.creations.begin(service_id);
+    let _turn = creation.wait_turn().await;
+    if !creation.is_current() || state.created.lock().unwrap().contains(service_id) {
+        return Ok(PreloadOutcome::Complete);
     }
-    let win = match app.get_window("main") {
-        Some(w) => w,
-        None => {
-            state.inflight.lock().unwrap().remove(&service_id);
-            return Err("Main window not found".into());
-        }
-    };
     let sw = *state.sidebar_w.lock().unwrap();
-    let (_, size) = match service_rect(&win, sw) {
-        Ok(r) => r,
-        Err(e) => {
-            state.inflight.lock().unwrap().remove(&service_id);
-            return Err(e);
-        }
-    };
-    let app_data = match app.path().app_data_dir() {
-        Ok(d) => d,
-        Err(e) => {
-            state.inflight.lock().unwrap().remove(&service_id);
-            return Err(e.to_string());
-        }
-    };
-    // Park the preload off-screen until selected. Windows Performance mode
-    // also keeps its controller hidden if this request was already in flight.
-    state.preloading.lock().unwrap().insert(service_id.clone());
+    let (_, size) = service_rect(&win, sw)?;
+    create_requested_webview(&state, &win, &request, &creation, automatic, size).await
+}
+
+async fn create_requested_webview(
+    state: &State<'_, AppState>,
+    win: &tauri::Window,
+    request: &ServiceViewRequest,
+    creation: &Creation,
+    automatic: bool,
+    size: LogicalSize<f64>,
+) -> Result<PreloadOutcome, String> {
     let offscreen = LogicalPosition::new(-30000.0, 0.0);
-    let res = create_service_webview(
-        &state,
-        &win,
+    let app_data = win
+        .app_handle()
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?;
+    let sandbox_id = sandbox_for_service(&state.settings.lock().unwrap(), &request.service_id);
+    create_service_webview(
+        state,
+        win,
         &app_data,
-        &service_id,
-        &recipe_id,
-        custom_url.as_deref(),
-        team.as_deref(),
-        user_agent_pref.as_deref(),
-        open_links_externally,
+        &request.service_id,
+        &request.recipe_id,
+        request.custom_url.as_deref(),
+        request.team.as_deref(),
+        request.user_agent_pref.as_deref(),
+        request.open_links_externally,
         sandbox_id.as_deref(),
-        dark,
+        request.dark.clone().and_then(DarkSettings::into_opts),
         offscreen,
         size,
+        creation,
+        automatic,
     )
-    .await;
-    state.inflight.lock().unwrap().remove(&service_id);
-    if let Err(error) = res {
-        state.preloading.lock().unwrap().remove(&service_id);
-        return Err(error);
-    }
-    // A user can select this service while its background creation is in flight. In that
-    // race, show_service records desired_active and returns; complete the switch here without
-    // recreating or reloading the preloaded webview.
-    if state.desired_active.lock().unwrap().as_deref() == Some(service_id.as_str()) {
-        let sw = *state.sidebar_w.lock().unwrap();
-        let (pos, size) = service_rect(&win, sw)?;
-        let _ = activate_service_webview(&app, &state, &service_id, pos, size);
-    } else if let Some(webview) = app.get_webview(&format!("svc-{service_id}")) {
-        park_service(&webview, hide_inactive_on_windows(&state), None);
-    }
-    Ok(())
+    .await
 }
 
 pub(crate) fn hide_service_webviews(app: &AppHandle, state: &AppState) {
+    *state.desired_active.lock().unwrap() = None;
     let active = state.active.lock().unwrap().clone();
     let hide_inactive = hide_inactive_on_windows(state);
     let created: Vec<String> = if hide_inactive {
@@ -374,21 +333,21 @@ pub(crate) fn hide_all_services(app: AppHandle, state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-pub(crate) fn close_service(app: AppHandle, state: State<'_, AppState>, service_id: String) {
-    state.badges.remove([service_id.as_str()]);
-    if let Some(wv) = app.get_webview(&format!("svc-{service_id}")) {
-        let _ = wv.close();
+pub(crate) fn close_service(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    service_id: String,
+    only_if_inactive: Option<bool>,
+) -> bool {
+    if only_if_inactive == Some(true)
+        && (state.desired_active.lock().unwrap().as_deref() == Some(service_id.as_str())
+            || state.active.lock().unwrap().as_deref() == Some(service_id.as_str())
+            || !state.created.lock().unwrap().contains(&service_id))
+    {
+        return false;
     }
-    state.created.lock().unwrap().remove(&service_id);
-    state.preloading.lock().unwrap().remove(&service_id);
-    state
-        .download_workspaces
-        .lock()
-        .unwrap()
-        .remove(&service_id);
-    if state.active.lock().unwrap().as_deref() == Some(service_id.as_str()) {
-        *state.active.lock().unwrap() = None;
-    }
+    close_service_ids(&app, &state, std::slice::from_ref(&service_id));
+    true
 }
 
 #[tauri::command]
@@ -399,6 +358,8 @@ pub(crate) fn set_sidebar_width(app: AppHandle, state: State<'_, AppState>, widt
 
 #[tauri::command]
 pub(crate) fn close_services(app: AppHandle, state: State<'_, AppState>) {
+    state.creations.cancel_all();
+    *state.desired_active.lock().unwrap() = None;
     let created: Vec<String> = state.created.lock().unwrap().drain().collect();
     state.badges.remove(&created);
     for sid in created {
@@ -407,18 +368,19 @@ pub(crate) fn close_services(app: AppHandle, state: State<'_, AppState>) {
         }
     }
     *state.active.lock().unwrap() = None;
-    state.preloading.lock().unwrap().clear();
     state.download_workspaces.lock().unwrap().clear();
 }
 
 pub(super) fn close_service_ids(app: &AppHandle, state: &AppState, service_ids: &[String]) {
     let ids: HashSet<&str> = service_ids.iter().map(String::as_str).collect();
+    state.creations.cancel(service_ids);
     state.badges.remove(service_ids);
     for service_id in service_ids {
         if let Some(wv) = app.get_webview(&format!("svc-{service_id}")) {
             let _ = wv.close();
         }
         state.created.lock().unwrap().remove(service_id);
+        state.download_workspaces.lock().unwrap().remove(service_id);
     }
     if state
         .active

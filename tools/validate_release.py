@@ -1784,13 +1784,16 @@ def main() -> int:
 
   patch_0504 = read("tools/test_patch_0504.py")
   for marker in (
-    'preloading: Mutex<HashSet<String>>',
+    'creations: services::ServiceCreations',
+    'automatic_preload_blocked',
+    'creation.commit(||',
     '.focused(false)',
     'let offscreen = LogicalPosition::new(-30000.0, 0.0);',
     'fn activate_service_webview(',
     'let _ = wv.set_focus();',
     'function reconcileHibernationTimers()',
-    'let preloadGeneration = 0;',
+    'preloadQueue.setExposed(payload)',
+    'preloadQueue.replace([])',
     'if (/^Key[A-Z]$/.test(event.code)) return event.code.slice(3);',
     '"," => "Comma"',
   ):

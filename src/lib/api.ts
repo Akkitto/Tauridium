@@ -1,3 +1,4 @@
+import type { PreloadOutcome } from "./controllers/servicePreload";
 import { invoke } from "@tauri-apps/api/core";
 
 // Models mirror the Ferdium server API (/v1).
@@ -145,12 +146,20 @@ export function showService(s: Service, workspaceId: string | null = null): Prom
 }
 
 // Preload a service off-screen for near-instant switching.
-export function preloadService(s: Service): Promise<void> {
+export function preloadService(s: Service): Promise<PreloadOutcome> {
   return invoke("preload_service", { request: serviceViewRequest(s, null) });
+}
+
+export function reloadInactiveService(s: Service): Promise<PreloadOutcome> {
+  return invoke("preload_service", { request: serviceViewRequest(s, null), explicitReload: true });
 }
 
 export function closeService(serviceId: string): Promise<void> {
   return invoke("close_service", { serviceId });
+}
+
+export function hibernateService(serviceId: string): Promise<boolean> {
+  return invoke("close_service", { serviceId, onlyIfInactive: true });
 }
 
 export function closeServices(): Promise<void> {

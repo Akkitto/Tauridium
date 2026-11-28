@@ -46,18 +46,23 @@ class ShortcutPreloadHibernationPatchTests(unittest.TestCase):
     preload = lifecycle.split("async fn preload_service", 1)[1].split("fn hide_service_webviews", 1)[0]
     create = webview.split("async fn create_service_webview", 1)[1]
     show = lifecycle.split("async fn show_service", 1)[1].split("async fn preload_service", 1)[0]
-    self.assertIn('state.preloading.lock().unwrap().insert(service_id.clone());', preload)
     self.assertIn('let offscreen = LogicalPosition::new(-30000.0, 0.0);', preload)
     self.assertNotIn('wv.hide()', preload)
     self.assertIn('.focused(false)', create)
-    self.assertIn('.preloading', create)
+    self.assertIn('creation.commit', create)
+    self.assertIn('automatic_preload_blocked', preload)
+    self.assertIn('window.is_visible()', lifecycle)
+    self.assertIn('window.is_minimized()', lifecycle)
+    self.assertGreaterEqual(create.count('creation_blocked(state, win'), 2)
     activate = lifecycle.split('fn activate_service_webview', 1)[1].split("#[tauri::command]", 1)[0]
     self.assertIn('park_service(&wv, hidden, Some(size));', activate)
     self.assertIn('let _ = wv.show();', activate)
     self.assertIn('let _ = wv.set_focus();', activate)
-    self.assertIn('PerformanceMode::from_settings(&settings) == PerformanceMode::Performance', preload)
-    self.assertIn('state.desired_active.lock().unwrap().as_deref() == Some(service_id.as_str())', preload)
-    self.assertIn('activate_service_webview(&app, &state, &service_id, pos, size)', preload)
+    self.assertIn('PerformanceMode::from_settings(&settings) == PerformanceMode::Performance', lifecycle)
+    self.assertIn('creation.wait_turn().await', preload)
+    self.assertIn('creation.wait_turn().await', show)
+    self.assertIn('state.desired_active.lock().unwrap().as_deref() == Some(service_id.as_str())', show)
+    self.assertIn('activate_service_webview(&app, &state, service_id, pos, size)', show)
 
   def test_hidden_panels_do_not_suspend_background_preloads(self) -> None:
     hide = MAIN.split("fn hide_service_webviews", 1)[1].split("fn hide_all_services", 1)[0]
@@ -78,14 +83,16 @@ class ShortcutPreloadHibernationPatchTests(unittest.TestCase):
     self.assertIn('if (appSettings.preloadServices) preloadRest(activeId ?? undefined);', reconcile)
     schedule = APP.split("function scheduleHibernation", 1)[1].split("function reconcileHibernationTimers", 1)[0]
     self.assertIn('svc?.isHibernationEnabled !== true', schedule)
-    self.assertIn('closeService(sid)', schedule)
+    self.assertIn('hibernateService(sid)', schedule)
+    self.assertIn('activeId === sid', schedule)
     self.assertIn('if (key === "hibernationTimer") reconcileHibernationTimers();', APP)
 
   def test_preload_toggle_applies_immediately_and_stale_chains_cannot_resume(self) -> None:
-    self.assertIn('let preloadGeneration = 0;', APP)
+    queue = (ROOT / "src/lib/controllers/servicePreload.ts").read_text(encoding="utf-8")
     self.assertIn('function cancelPreloading()', APP)
-    self.assertIn('const generation = ++preloadGeneration;', APP)
-    self.assertIn('if (generation !== preloadGeneration) return;', APP)
+    self.assertIn('preloadQueue.replace([])', APP)
+    self.assertIn('if (generation === this.generation)', queue)
+    self.assertIn('!this.exposed', queue)
     apply = APP.split('if (key === "preloadServices" || key === "performanceMode")', 1)[1]
     apply = apply.split('if (key === "performanceMode" || key === "fetchMissingServiceIcons")', 1)[0]
     self.assertIn('appSettings.preloadServices && appSettings.performanceMode !== "performance"', apply)

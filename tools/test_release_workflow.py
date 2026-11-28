@@ -173,7 +173,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
       recipes,
     )
     self.assertIn(
-      '    inflight: Mutex<HashSet<String>>,      // webviews being created (prevents duplicate add_child)',
+      '    creations: services::ServiceCreations,',
       main,
     )
     self.assertIn(

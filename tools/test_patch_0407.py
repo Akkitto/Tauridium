@@ -42,7 +42,9 @@ class Patch0407Tests(unittest.TestCase):
     self.assertIn('if (s.isEnabled === false) return;', self.app)
     startup = self.app.split('function selectWorkspace(', 1)[1].split('function chooseWorkspace(', 1)[0]
     self.assertIn('service.isEnabled !== false &&', startup)
-    self.assertIn('s.isEnabled !== false &&', self.app)
+    preload = self.app.split('function preloadCandidate(', 1)[1].split('function cancelPreloading(', 1)[0]
+    self.assertIn('service.isEnabled === false', preload)
+    self.assertLess(preload.index('service.isEnabled === false'), preload.index('return preloadService(service)'))
     body = self.app.split('async function setServiceEnabled', 1)[1].split('async function toggleServiceEnabled', 1)[0]
     self.assertIn('await closeService(service.id)', body)
     self.assertIn('activeId = null;', body)

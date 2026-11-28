@@ -277,8 +277,8 @@ struct AppState {
     settings_write: Mutex<()>, // serializes app-settings read/modify/write transactions
     sidebar_w: Mutex<f64>,     // sidebar width (initialized during setup, default 240)
     desired_active: Mutex<Option<String>>, // last requested service (prevents focus stealing during switches)
-    inflight: Mutex<HashSet<String>>,      // webviews being created (prevents duplicate add_child)
-    preloading: Mutex<HashSet<String>>, // off-screen webviews that must stay visible until initial load finishes
+    creations: services::ServiceCreations,
+    preload_exposed: std::sync::atomic::AtomicBool,
     download_workspaces: Mutex<HashMap<String, Option<String>>>, // active workspace context per service download
 }
 
@@ -2265,6 +2265,9 @@ fn show_main(app: &AppHandle) {
         let _ = w.set_focus();
     }
     services::publish_badges(app);
+    if let Some(window) = app.get_window("main") {
+        services::lifecycle::publish_preload_exposure(&window);
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -2273,6 +2276,7 @@ fn toggle_main(app: &AppHandle) {
         if w.is_visible().unwrap_or(false) {
             save_main_window_state(app);
             let _ = w.hide();
+            services::lifecycle::publish_preload_exposure(&w);
         } else {
             show_main(app);
         }
@@ -2618,18 +2622,26 @@ fn main() {
             }
             if let Some(win) = app.get_window("main") {
                 startup_diagnostics::log("primary", "window.events", "main window event handler registered");
+                let exposure_window = win.clone();
                 win.on_window_event(move |event| match event {
-                    WindowEvent::Resized(_) => { service_menu::close(&handle); reposition_active(&handle); services::publish_badges(&handle); },
+                    WindowEvent::Resized(_) => {
+                        services::lifecycle::publish_preload_exposure(&exposure_window);
+                        service_menu::close(&handle);
+                        reposition_active(&handle);
+                        services::publish_badges(&handle);
+                    },
                     // When focus returns (for example after closing devtools), reapply the
                     // layout because the service webview may have been resized and
                     // overlapped the sidebar.
                     WindowEvent::Focused(true) => {
+                        services::lifecycle::publish_preload_exposure(&exposure_window);
                         reposition_active(&handle);
                         services::publish_badges(&handle);
                         download_toast::refresh(&handle);
                         window_chrome::refresh(&handle);
                     },
                     WindowEvent::Focused(false) => {
+                        services::lifecycle::publish_preload_exposure(&exposure_window);
                         service_menu::focus_lost(&handle);
                         download_toast::refresh(&handle);
                         window_chrome::refresh(&handle);
@@ -2654,6 +2666,7 @@ fn main() {
                             api.prevent_close();
                             if let Some(w) = handle.get_window("main") {
                                 let _ = w.hide();
+                                services::lifecycle::publish_preload_exposure(&w);
                             }
                         }
                     }
@@ -2795,6 +2808,9 @@ fn main() {
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
             reveal_main_window_after_startup_restore(app.handle(), start_minimized);
+            if let Some(window) = app.get_window("main") {
+                services::lifecycle::publish_preload_exposure(&window);
+            }
 
             // Bind activation only after startup visibility restoration. A repeated launch
             // arriving during setup can therefore not be shown and then hidden again by the

@@ -7,11 +7,13 @@ use crate::browser_privacy;
 use crate::local_profile::validate_recipe_id;
 
 use super::badges::BadgeView;
+use super::creation::Creation;
 use super::downloads::{
     ask_download_destination, download_filename, effective_download_directory,
     effective_download_preferences, sanitize_download_filename, suggested_download_filename,
     unique_download_path,
 };
+use super::lifecycle::{automatic_preload_blocked, PreloadOutcome};
 use super::navigation::{
     recipe_config, recipe_runtime_allowed, resolve_url, service_custom_url_template_values,
 };
@@ -114,7 +116,7 @@ pub(super) struct DarkOpts {
 }
 
 // Dark-mode settings received from the frontend (via showService/preloadService).
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 pub(super) struct DarkSettings {
     enabled: bool,
     brightness: Option<i64>,
@@ -382,7 +384,12 @@ pub(super) async fn create_service_webview(
     dark: Option<DarkOpts>,
     pos: LogicalPosition<f64>,
     size: LogicalSize<f64>,
-) -> Result<(), String> {
+    creation: &Creation,
+    automatic: bool,
+) -> Result<PreloadOutcome, String> {
+    if let Some(outcome) = creation_blocked(state, win, service_id, creation, automatic) {
+        return Ok(outcome);
+    }
     let cfg = recipe_config(win.app_handle(), app_data, recipe_id).await?;
     let template_values =
         service_custom_url_template_values(&state.settings.lock().unwrap(), service_id);
@@ -404,6 +411,9 @@ pub(super) async fn create_service_webview(
     } else {
         None
     };
+    if let Some(outcome) = creation_blocked(state, win, service_id, creation, automatic) {
+        return Ok(outcome);
+    }
     let label = format!("svc-{service_id}");
 
     // User agent precedence: per-service override, global setting, Google compatibility UA,
@@ -528,28 +538,21 @@ pub(super) async fn create_service_webview(
     if let Some(script) = service_shortcut_bridge {
         builder = builder.initialization_script(script);
     }
-    // Emit loading state to the shell (spinner transitions from loading to ready).
-    // Preloaded/inactive services remain visible off-screen instead of being hidden. Browser
-    // engines may throttle hidden documents; Tauridium hibernation is a separate, explicit
-    // close operation controlled by the global timer and the per-service opt-in.
+    // Ignore page events from a webview invalidated while it was being created.
     let sid_evt = service_id.to_string();
     let badge_view = Arc::new(BadgeView::default());
     let page_badges = Arc::clone(&badge_view);
+    let page_creation = creation.clone();
     builder = builder.on_page_load(move |wv, payload| {
+        if !page_creation.is_current() {
+            return;
+        }
         let status = match payload.event() {
             PageLoadEvent::Started => {
                 page_badges.navigate(payload.url());
                 "loading"
             }
-            PageLoadEvent::Finished => {
-                wv.app_handle()
-                    .state::<AppState>()
-                    .preloading
-                    .lock()
-                    .unwrap()
-                    .remove(&sid_evt);
-                "ready"
-            }
+            PageLoadEvent::Finished => "ready",
         };
         let _ = wv.app_handle().emit(
             "svc-status",
@@ -654,15 +657,12 @@ pub(super) async fn create_service_webview(
     if let Some(o) = dark {
         builder = builder.initialization_script(dark_reader_init(o));
     }
-    // Create off-screen in Performance mode, then apply presentation
-    // intent before the view can be selected or the current request superseded.
-    let initial_position = if super::lifecycle::hide_inactive_on_windows(state) {
-        LogicalPosition::new(-30000.0, 0.0)
-    } else {
-        pos
-    };
+    // Recheck after recipe I/O and immediately before submitting native creation.
+    if let Some(outcome) = creation_blocked(state, win, service_id, creation, automatic) {
+        return Ok(outcome);
+    }
     let webview = win
-        .add_child(builder, initial_position, size)
+        .add_child(builder, pos, size)
         .map_err(|e| format!("Failed to create service webview: {e}"))?;
     #[cfg(windows)]
     if super::lifecycle::hide_inactive_on_windows(state) {
@@ -672,7 +672,10 @@ pub(super) async fn create_service_webview(
         }
     }
     #[cfg(target_os = "linux")]
-    service_menu::watch_input(&webview)?;
+    if let Err(error) = service_menu::watch_input(&webview) {
+        let _ = webview.close();
+        return Err(error);
+    }
     let zoom_percent = effective_service_zoom_percent(&state.settings.lock().unwrap(), service_id);
     if zoom_percent != SERVICE_ZOOM_DEFAULT_PERCENT {
         if let Err(error) = webview.set_zoom(f64::from(zoom_percent) / 100.0) {
@@ -682,9 +685,32 @@ pub(super) async fn create_service_webview(
             ));
         }
     }
-    state.badges.register(service_id, badge_view, webview);
-    state.created.lock().unwrap().insert(service_id.to_string());
+    if !creation.commit(|| {
+        state
+            .badges
+            .register(service_id, badge_view, webview.clone());
+        state.created.lock().unwrap().insert(service_id.to_string());
+    }) {
+        let _ = webview.close();
+        return Ok(PreloadOutcome::Complete);
+    }
     download_toast::restack(win.app_handle());
     service_menu::restack(win.app_handle());
-    Ok(())
+    Ok(PreloadOutcome::Complete)
+}
+
+fn creation_blocked(
+    state: &AppState,
+    window: &tauri::Window,
+    service_id: &str,
+    creation: &Creation,
+    automatic: bool,
+) -> Option<PreloadOutcome> {
+    if !creation.is_current() {
+        return Some(PreloadOutcome::Complete);
+    }
+    if automatic {
+        return automatic_preload_blocked(state, window, service_id);
+    }
+    None
 }

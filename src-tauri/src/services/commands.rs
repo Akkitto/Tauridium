@@ -264,6 +264,7 @@ pub(crate) async fn delete_service(
             return Err(format!("Service deletion failed: HTTP {}", res.status()));
         }
     }
+    state.known_services.lock().unwrap().remove(&service_id);
     close_service_ids(&app, &state, std::slice::from_ref(&service_id));
     state.flags.lock().unwrap().remove(&service_id);
     icons::remove_cached(&app, &service_id);
@@ -272,7 +273,6 @@ pub(crate) async fn delete_service(
     if sandbox_id.is_none() {
         purge_service_storage(&app, &service_id, None)?;
     }
-    state.known_services.lock().unwrap().remove(&service_id);
     Ok(())
 }
 

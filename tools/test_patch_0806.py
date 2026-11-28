@@ -26,7 +26,9 @@ class ServiceFileDropTests(unittest.TestCase):
   def test_active_and_preloaded_views_use_the_same_drop_policy(self) -> None:
     for name in ("show_service", "preload_service"):
       command = MAIN.split(f"async fn {name}(", 1)[1].split("#[tauri::command]", 1)[0]
-      self.assertIn("create_service_webview(", command)
+      self.assertIn("create_requested_webview(", command)
+    shared_create = MAIN.split("async fn create_requested_webview(", 1)[1].split("fn hide_service_webviews(", 1)[0]
+    self.assertIn("create_service_webview(", shared_create)
     config = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
     main = next(window for window in config["app"]["windows"] if window["label"] == "main")
     self.assertIs(main["dragDropEnabled"], False)
