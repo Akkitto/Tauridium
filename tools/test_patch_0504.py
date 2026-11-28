@@ -52,19 +52,22 @@ class ShortcutPreloadHibernationPatchTests(unittest.TestCase):
     self.assertIn('.focused(false)', create)
     self.assertIn('.preloading', create)
     activate = lifecycle.split('fn activate_service_webview', 1)[1].split("#[tauri::command]", 1)[0]
-    self.assertIn('let _ = wv.set_position(offscreen);', activate)
+    self.assertIn('park_service(&wv, hidden, Some(size));', activate)
     self.assertIn('let _ = wv.show();', activate)
     self.assertIn('let _ = wv.set_focus();', activate)
-    self.assertNotIn('let _ = wv.hide();', activate)
+    self.assertIn('PerformanceMode::from_settings(&settings) == PerformanceMode::Performance', preload)
     self.assertIn('state.desired_active.lock().unwrap().as_deref() == Some(service_id.as_str())', preload)
     self.assertIn('activate_service_webview(&app, &state, &service_id, pos, size)', preload)
 
   def test_hidden_panels_do_not_suspend_background_preloads(self) -> None:
     hide = MAIN.split("fn hide_service_webviews", 1)[1].split("fn hide_all_services", 1)[0]
-    self.assertIn('if active.as_deref() == Some(sid.as_str())', hide)
-    self.assertIn('let _ = wv.hide();', hide)
-    self.assertIn('let _ = wv.set_position(offscreen);', hide)
-    self.assertIn('let _ = wv.show();', hide)
+    self.assertIn('hide_inactive || active.as_deref() == Some(sid.as_str())', hide)
+    park = MAIN.split('fn park_service', 1)[1].split('fn refresh_inactive_service_visibility', 1)[0]
+    self.assertIn('if hidden {', park)
+    self.assertIn('let _ = webview.hide();', park)
+    self.assertIn('let _ = webview.set_position(LogicalPosition::new(-30000.0, 0.0));', park)
+    self.assertIn('let _ = webview.show();', park)
+    self.assertNotIn('.close()', hide)
 
   def test_hibernation_is_off_by_default_and_only_explicit_timers_close_services(self) -> None:
     self.assertIn('hibernationTimer: 0,', APP)
@@ -83,9 +86,11 @@ class ShortcutPreloadHibernationPatchTests(unittest.TestCase):
     self.assertIn('function cancelPreloading()', APP)
     self.assertIn('const generation = ++preloadGeneration;', APP)
     self.assertIn('if (generation !== preloadGeneration) return;', APP)
-    self.assertIn('if (key === "preloadServices")', APP)
-    self.assertIn('if (value === true) preloadRest(activeId ?? undefined);', APP)
-    self.assertIn('else cancelPreloading();', APP)
+    apply = APP.split('if (key === "preloadServices" || key === "performanceMode")', 1)[1]
+    apply = apply.split('if (key === "performanceMode" || key === "fetchMissingServiceIcons")', 1)[0]
+    self.assertIn('appSettings.preloadServices && appSettings.performanceMode !== "performance"', apply)
+    self.assertIn('preloadRest(activeId ?? undefined);', apply)
+    self.assertIn('cancelPreloading();', apply)
 
 
 if __name__ == "__main__":

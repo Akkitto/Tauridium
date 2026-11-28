@@ -107,7 +107,8 @@ class Patch0407Tests(unittest.TestCase):
       'fs::create_dir_all(&root)',
     ):
       self.assertIn(marker, self.icons)
-    self.assertIn('settings.insert("fetchMissingServiceIcons".into(), true.into());', self.main)
+    presets = (ROOT / "src-tauri/src/app_settings/performance.rs").read_text(encoding="utf-8")
+    self.assertRegex(presets, r'changes\.insert\(\s*"fetchMissingServiceIcons"\.into\(\),\s*\(self != Self::Performance\)\.into\(\),?\s*\)')
     self.assertIn('Fetch preferred website icons automatically', self.app)
     self.assertIn('Refetch preferred website icons', self.app)
     self.assertIn('Refetch icon', self.app)

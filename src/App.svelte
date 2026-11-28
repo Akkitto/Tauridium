@@ -200,6 +200,8 @@
         : "Enable download completion toasts to configure notification details.";
     }
     if (!destination) return "This setting is not currently available. Choose its Settings tab to review the available options.";
+    const details = destination.closest("details");
+    if (details) details.open = true;
     settingsSearchHighlight = destination;
     destination.setAttribute("data-settings-search-highlight", "true");
     // Focus never clicks an action button or changes a preference. This also prevents
@@ -592,7 +594,8 @@
       if (appSettings.theme === "system") applyTheme();
     });
     listen<Record<string, number>>("unread", (e) => {
-      unreadMap = e.payload;
+      unreadMap = appSettings.performanceMode === "performance" || appSettings.serviceNotificationIntervalSeconds === 0
+        ? {} : e.payload;
     });
     listen<{ id: string; status: "loading" | "ready" }>("svc-status", (e) => {
       statusMap = { ...statusMap, [e.payload.id]: e.payload.status };
@@ -1010,7 +1013,7 @@
   }
 
   function hydrateServiceIcons() {
-    if (!appSettings.fetchMissingServiceIcons) return;
+    if (appSettings.performanceMode === "performance" || !appSettings.fetchMissingServiceIcons) return;
     for (const service of services) {
       if (service.useFavicon === true) void loadServiceIcon(service);
     }
@@ -1018,7 +1021,7 @@
 
   function markIconFailed(service: Service) {
     failedIcons = new Set(failedIcons).add(service.id);
-    if (appSettings.fetchMissingServiceIcons && service.useFavicon === true) {
+    if (appSettings.performanceMode !== "performance" && appSettings.fetchMissingServiceIcons && service.useFavicon === true) {
       void loadServiceIcon(service, false, false, true);
     }
   }
@@ -1221,7 +1224,7 @@
   }
 
   function preloadRest(firstId: string | undefined) {
-    if (!appSettings.preloadServices) return;
+    if (appSettings.performanceMode === "performance" || !appSettings.preloadServices) return;
     const generation = ++preloadGeneration;
     const list = sorted.filter(
       (s) =>
@@ -2327,10 +2330,14 @@
         if (restore && restore.isEnabled !== false) selectService(restore);
         preloadRest(restore?.id);
       }
-      if (key === "preloadServices") {
-        if (value === true) preloadRest(activeId ?? undefined);
-        else cancelPreloading();
+      if (key === "preloadServices" || key === "performanceMode") {
+        if (appSettings.preloadServices && appSettings.performanceMode !== "performance") {
+          preloadRest(activeId ?? undefined);
+        } else {
+          cancelPreloading();
+        }
       }
+      if (key === "performanceMode" || key === "fetchMissingServiceIcons") hydrateServiceIcons();
       if (key === "hibernationTimer") reconcileHibernationTimers();
     } catch (err) {
       error = `Setting was saved, but Tauridium could not fully apply it immediately: ${err}`;

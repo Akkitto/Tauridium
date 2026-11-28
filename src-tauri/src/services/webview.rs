@@ -149,12 +149,16 @@ const RECIPE_PREAMBLE: &str = r#"(function(){
     var exports = module.exports;
     var __dirname = '';
     function require(m){ if(m==='path') return { join: function(){ return Array.prototype.slice.call(arguments).join('/'); } }; return {}; }
-    var Ferdium = {
+    var recipeLoops = [];
+  window.__pakeRunRecipeLoops = function(){
+    recipeLoops.forEach(function(callback){ try{callback();}catch(e){} });
+  };
+  var Ferdium = {
       setBadge: function(direct, indirect){ window.__pakeSetBadge(direct, indirect); },
       safeParseInt: function(v){ var n=parseInt(v,10); return isNaN(n)?0:n; },
       injectCSS: function(){}, injectJSUnsafe: function(){},
       setDialogTitle: function(){}, handleDarkMode: function(){},
-      loop: function(cb){ try{cb();}catch(e){} setInterval(function(){ try{cb();}catch(e){} }, 1000); }
+      loop: function(cb){ recipeLoops.push(cb); try{cb();}catch(e){} }
     };
     window.Ferdium = Ferdium;
 "#;
@@ -644,9 +648,23 @@ pub(super) async fn create_service_webview(
     if let Some(o) = dark {
         builder = builder.initialization_script(dark_reader_init(o));
     }
+    // Create off-screen in Performance mode, then apply presentation
+    // intent before the view can be selected or the current request superseded.
+    let initial_position = if super::lifecycle::hide_inactive_on_windows(state) {
+        LogicalPosition::new(-30000.0, 0.0)
+    } else {
+        pos
+    };
     let webview = win
-        .add_child(builder, pos, size)
+        .add_child(builder, initial_position, size)
         .map_err(|e| format!("Failed to create service webview: {e}"))?;
+    #[cfg(windows)]
+    if super::lifecycle::hide_inactive_on_windows(state) {
+        if let Err(error) = webview.hide() {
+            let _ = webview.close();
+            return Err(format!("Unable to hide the new service webview: {error}"));
+        }
+    }
     #[cfg(target_os = "linux")]
     service_menu::watch_input(&webview)?;
     let zoom_percent = effective_service_zoom_percent(&state.settings.lock().unwrap(), service_id);

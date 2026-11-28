@@ -271,6 +271,8 @@ struct AppState {
     unread: Mutex<HashMap<String, i64>>,    // unread count per service (for the dock badge)
     flags: Mutex<HashMap<String, ServiceFlags>>, // per-service settings (notification/mute/badge)
     notification_budget: Mutex<notification_security::Budget>,
+    badge_wakeup: std::sync::Condvar,
+    badge_epoch: std::sync::atomic::AtomicU64,
     settings: Mutex<Value>, // app settings cache (read by the poller, etc.)
     #[cfg(windows)]
     tracking_prevention_startup: Mutex<Value>, // immutable after setup; profile options require restart

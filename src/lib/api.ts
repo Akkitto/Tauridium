@@ -364,6 +364,8 @@ export interface AppSettings {
   grayscaleDim: number;
   sidebarServicesLocation: "top" | "center" | "bottom";
   hibernationTimer: number;
+  performanceMode: "feature" | "balanced" | "performance";
+  serviceNotificationIntervalSeconds: number;
   preloadServices: boolean;
   fetchMissingServiceIcons: boolean;
   reloadToasts: boolean;

@@ -8,6 +8,8 @@ const { test } = require('node:test');
 const root = path.resolve(__dirname, '..');
 const native = readFileSync(path.join(root, 'src-tauri/src/services/webview.rs'), 'utf8');
 const raw = name => native.match(new RegExp(`const ${name}: &str = r#"([\\s\\S]*?)"#;`))[1];
+const nativePoller = readFileSync(path.join(root, 'src-tauri/src/services/badges.rs'), 'utf8');
+const poll = nativePoller.match(/const BADGE_POLL_SCRIPT: &str = r#"([\s\S]*?)"#;/)[1];
 const bridgePath = path.join(root, 'src-tauri/src/service_badges.js');
 const bridge = existsSync(bridgePath) ? readFileSync(bridgePath, 'utf8') : '';
 const badgeNative = readFileSync(path.join(root, 'src-tauri/src/service_badges.rs'), 'utf8');
@@ -37,7 +39,7 @@ function environment({ loading = false, counts = {}, title = '', meta = null, na
   return { window, document, counts, intervals, run,
     recipe(name, pinned = true) { run(raw('RECIPE_PREAMBLE') + (pinned && name === 'github' ? githubFallback : '') + readFileSync(path.join(__dirname, 'fixtures/badges', `${name}.js`), 'utf8') + raw('RECIPE_SUFFIX')); },
     ready(value = meta) { meta = value; document.readyState = 'interactive'; listeners.get('DOMContentLoaded')?.(); },
-    tick() { intervals.slice().forEach(cb => cb()); },
+    tick() { run(poll); },
     badge() { return JSON.parse(JSON.stringify(window.__pakeBadge)); },
   };
 }
@@ -77,6 +79,15 @@ test('a page that does not call the standard API keeps the recipe fallback', () 
   assert.equal(e.window.__pakeAppBadge, undefined);
   e.recipe('discord');
   assert.deepEqual(e.badge(), { direct: 0, indirect: 0 });
+});
+
+test('recipe loops run on host polls without creating renderer timers', () => {
+  const e = environment();
+  e.run(raw('RECIPE_PREAMBLE') + 'module.exports = F => { let count = 0; F.loop(() => F.setBadge(++count)); };' + raw('RECIPE_SUFFIX'));
+  assert.equal(e.window.__pakeUnread, 1);
+  assert.equal(e.intervals.length, 0);
+  e.tick();
+  assert.equal(e.window.__pakeUnread, 2);
 });
 
 test('recipe counts retain direct/indirect components and clear both on read', () => {

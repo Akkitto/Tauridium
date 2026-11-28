@@ -3,8 +3,8 @@
 use super::storage::sandbox_for_service;
 use super::webview::{create_service_webview, DarkSettings};
 use crate::{
-    download_toast, reposition_active, service_menu, window_chrome, AppState, MAX_SIDEBAR_W,
-    MIN_RUNTIME_SIDEBAR_W,
+    app_settings::performance::PerformanceMode, download_toast, reposition_active, service_menu,
+    window_chrome, AppState, MAX_SIDEBAR_W, MIN_RUNTIME_SIDEBAR_W,
 };
 use std::collections::HashSet;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, State, Wry};
@@ -75,6 +75,38 @@ pub(crate) fn service_toast_overlay_script(
     ))
 }
 
+pub(super) fn hide_inactive_on_windows(state: &AppState) -> bool {
+    cfg!(windows)
+        && PerformanceMode::from_settings(&state.settings.lock().unwrap())
+            == PerformanceMode::Performance
+}
+
+fn park_service(webview: &tauri::Webview, hidden: bool, size: Option<LogicalSize<f64>>) {
+    if hidden {
+        let _ = webview.hide();
+        return;
+    }
+    let _ = webview.set_position(LogicalPosition::new(-30000.0, 0.0));
+    if let Some(size) = size {
+        let _ = webview.set_size(size);
+    }
+    let _ = webview.show();
+}
+
+#[cfg(windows)]
+pub(crate) fn refresh_inactive_service_visibility(app: &AppHandle, state: &AppState) {
+    let hidden = hide_inactive_on_windows(state);
+    let active = state.active.lock().unwrap().clone();
+    let created: Vec<_> = state.created.lock().unwrap().iter().cloned().collect();
+    for sid in created {
+        if active.as_deref() != Some(sid.as_str()) {
+            if let Some(webview) = app.get_webview(&format!("svc-{sid}")) {
+                park_service(&webview, hidden, None);
+            }
+        }
+    }
+}
+
 pub(super) fn activate_service_webview(
     app: &AppHandle,
     state: &AppState,
@@ -82,8 +114,23 @@ pub(super) fn activate_service_webview(
     pos: LogicalPosition<f64>,
     size: LogicalSize<f64>,
 ) -> bool {
-    let offscreen = LogicalPosition::new(-30000.0, 0.0);
-    let created: Vec<String> = state.created.lock().unwrap().iter().cloned().collect();
+    let hidden = hide_inactive_on_windows(state);
+    let created: Vec<String> = if hidden {
+        // Only the previous and requested services can change visibility.
+        // Other loaded views are already hidden in Performance mode.
+        let mut affected = Vec::with_capacity(2);
+        if let Some(previous) = state.active.lock().unwrap().as_ref() {
+            if previous != service_id {
+                affected.push(previous.clone());
+            }
+        }
+        if state.created.lock().unwrap().contains(service_id) {
+            affected.push(service_id.to_owned());
+        }
+        affected
+    } else {
+        state.created.lock().unwrap().iter().cloned().collect()
+    };
     let mut activated = false;
     for sid in created {
         if let Some(wv) = app.get_webview(&format!("svc-{sid}")) {
@@ -94,9 +141,7 @@ pub(super) fn activate_service_webview(
                 let _ = wv.set_focus();
                 activated = true;
             } else {
-                let _ = wv.set_position(offscreen);
-                let _ = wv.set_size(size);
-                let _ = wv.show();
+                park_service(&wv, hidden, Some(size));
             }
         }
     }
@@ -212,7 +257,18 @@ pub(crate) async fn preload_service(
         dark,
     } = request;
     let dark = dark.and_then(DarkSettings::into_opts);
-    let sandbox_id = sandbox_for_service(&state.settings.lock().unwrap(), &service_id);
+    let sandbox_id = {
+        let settings = state.settings.lock().unwrap();
+        if PerformanceMode::from_settings(&settings) == PerformanceMode::Performance
+            || settings
+                .get("preloadServices")
+                .and_then(serde_json::Value::as_bool)
+                != Some(true)
+        {
+            return Ok(());
+        }
+        sandbox_for_service(&settings, &service_id)
+    };
     if state.created.lock().unwrap().contains(&service_id) {
         return Ok(());
     }
@@ -247,8 +303,8 @@ pub(crate) async fn preload_service(
             return Err(e.to_string());
         }
     };
-    // Off-screen and unfocused: keep the webview visible so its initial page load and
-    // background runtime can progress until it is selected or explicitly hibernated.
+    // Park the preload off-screen until selected. Windows Performance mode
+    // also keeps its controller hidden if this request was already in flight.
     state.preloading.lock().unwrap().insert(service_id.clone());
     let offscreen = LogicalPosition::new(-30000.0, 0.0);
     let res = create_service_webview(
@@ -279,24 +335,28 @@ pub(crate) async fn preload_service(
         let sw = *state.sidebar_w.lock().unwrap();
         let (pos, size) = service_rect(&win, sw)?;
         let _ = activate_service_webview(&app, &state, &service_id, pos, size);
+    } else if let Some(webview) = app.get_webview(&format!("svc-{service_id}")) {
+        park_service(&webview, hide_inactive_on_windows(&state), None);
     }
     Ok(())
 }
 
 pub(crate) fn hide_service_webviews(app: &AppHandle, state: &AppState) {
     let active = state.active.lock().unwrap().clone();
-    let created: Vec<String> = state.created.lock().unwrap().iter().cloned().collect();
-    let offscreen = LogicalPosition::new(-30000.0, 0.0);
+    let hide_inactive = hide_inactive_on_windows(state);
+    let created: Vec<String> = if hide_inactive {
+        active.iter().cloned().collect()
+    } else {
+        state.created.lock().unwrap().iter().cloned().collect()
+    };
     for sid in created {
         if let Some(wv) = app.get_webview(&format!("svc-{sid}")) {
-            if active.as_deref() == Some(sid.as_str()) {
-                // Hide only the focused/active child so the shell regains input for settings,
-                // add-service, quick-switcher, and similar full-screen panels.
-                let _ = wv.hide();
-            } else {
-                let _ = wv.set_position(offscreen);
-                let _ = wv.show();
-            }
+            // Hide the selected child so the shell regains input for full-screen panels.
+            park_service(
+                &wv,
+                hide_inactive || active.as_deref() == Some(sid.as_str()),
+                None,
+            );
         }
     }
     *state.active.lock().unwrap() = None;

@@ -42,6 +42,39 @@
     unifiedTitleBarFallback,
   }: Props = $props();
 
+  const performanceModes = [
+    { value: "feature", label: "Feature", hint: "Preload enabled services and check loaded services every 2 seconds by default." },
+    { value: "balanced", label: "Balanced", hint: "Load services on demand and check loaded services every 4 seconds by default." },
+    { value: "performance", label: "Performance", hint: "Load on demand. Service badge and notification checks and automatic website icon fetching are off." },
+  ] as const;
+  const pollIntervals = [0, 2, 4, 8, 15, 30, 60];
+  let previewMode = $state<number | null>(null);
+  let performanceBusy = $state(false);
+  let pendingMode: AppSettings["performanceMode"] | null = null;
+  let modeIndex = $derived(performanceModes.findIndex((mode) => mode.value === appSettings.performanceMode));
+  let selectedMode = $derived(performanceModes[previewMode ?? modeIndex] ?? performanceModes[1]);
+
+  async function commitPerformanceMode(input: HTMLInputElement) {
+    const mode = performanceModes[input.valueAsNumber];
+    if (!mode) return;
+    pendingMode = mode.value;
+    if (performanceBusy) return;
+    // Keep keyboard focus on the slider while a settings write is pending.
+    // Coalesce rapid arrow presses into the latest requested preset.
+    performanceBusy = true;
+    try {
+      while (pendingMode) {
+        const next = pendingMode;
+        pendingMode = null;
+        await saveAppSetting("performanceMode", next);
+      }
+    } finally {
+      previewMode = null;
+      input.valueAsNumber = modeIndex;
+      performanceBusy = false;
+    }
+  }
+
 </script>
 
 {#if osKind === "win"}
@@ -62,6 +95,59 @@
                   </div>
                 </section>
               {/if}
+              <section class="settings-section" aria-labelledby="settings-advanced-performance">
+                <div class="section-heading"><h3 id="settings-advanced-performance">Performance</h3><p>Choose how much work Tauridium does in the background.</p></div>
+                <div class="setting-card setting-card-stack" id="settings-option-performanceMode">
+                  <label for="performance-mode" class="setting-label">Performance mode</label>
+                  <input id="performance-mode" class="performance-slider" type="range" min="0" max="2" step="1"
+                    value={previewMode ?? modeIndex} aria-valuetext={selectedMode.label}
+                    aria-describedby="performance-mode-help" aria-busy={performanceBusy}
+                    oninput={(event) => (previewMode = event.currentTarget.valueAsNumber)}
+                    onchange={(event) => commitPerformanceMode(event.currentTarget)} />
+                  <div class="performance-labels" aria-hidden="true">
+                    {#each performanceModes as mode (mode.value)}
+                      <span class:current={mode.value === selectedMode.value} title={mode.hint}>{mode.label}</span>
+                    {/each}
+                  </div>
+                  <p class="settings-note" id="performance-mode-help">{selectedMode.hint}
+                    {#if selectedMode.value === "performance" && osKind === "win"} Windows also hides nonselected service views.{/if}
+                  </p>
+                </div>
+                <details class="performance-details">
+                  <summary>Fine-tuning</summary>
+                  <p class="settings-note">Choosing a preset resets these options. Only loaded services can check for notifications.</p>
+                  <fieldset class="performance-options" disabled={performanceBusy || appSettings.performanceMode === "performance"} aria-label="Background work options">
+                    <SettingsToggle
+                      label={"Preload services"}
+                      description={"Start enabled services in the background for faster switching."}
+                      settingKey={"preloadServices"}
+                      checked={appSettings.performanceMode !== "performance" && appSettings.preloadServices}
+                      onsave={saveAppSetting}
+                    />
+                    <div class="setting-card" id="settings-option-serviceNotificationIntervalSeconds">
+                      <div class="setting-copy"><span class="setting-label">Service notification checks</span><span class="setting-description">Controls service badges and message notifications.</span></div>
+                      <select class="select setting-control" aria-label="Service notification checks"
+                        value={appSettings.performanceMode === "performance" ? 0 : appSettings.serviceNotificationIntervalSeconds}
+                        onchange={(event) => saveAppSetting("serviceNotificationIntervalSeconds", Number(event.currentTarget.value))}>
+                        {#each pollIntervals as seconds (seconds)}
+                          <option value={seconds}>{seconds === 0 ? "Off" : seconds + " seconds"}</option>
+                        {/each}
+                        {#if !pollIntervals.includes(appSettings.serviceNotificationIntervalSeconds)}
+                          <option value={appSettings.serviceNotificationIntervalSeconds}>{appSettings.serviceNotificationIntervalSeconds} seconds</option>
+                        {/if}
+                      </select>
+                    </div>
+                    <SettingsToggle
+                      label={"Fetch preferred website icons automatically"}
+                      description={"Fetch and cache icons for services that use a website icon."}
+                      settingKey={"fetchMissingServiceIcons"}
+                      checked={appSettings.performanceMode !== "performance" && appSettings.fetchMissingServiceIcons}
+                      onsave={saveAppSetting}
+                    />
+                  </fieldset>
+                </details>
+              </section>
+
               <section class="settings-section" aria-labelledby="settings-advanced-context-menu">
                 <div class="section-heading"><h3 id="settings-advanced-context-menu">Service context menu</h3><p>Choose Tauridium's styled menu or the native system menu. Both stay above service webviews.</p></div>
                 <div class="settings-list">
@@ -167,13 +253,6 @@
               <section class="settings-section" aria-labelledby="settings-advanced-service-icons">
                 <div class="section-heading"><h3 id="settings-advanced-service-icons">Service icons</h3><p>Control durable website-icon discovery and refresh.</p></div>
                 <div class="settings-list">
-                  <SettingsToggle
-                    label={"Fetch preferred website icons automatically"}
-                    description={"For services with Use website icon enabled, fetch the website icon once and keep it in Tauridium's persistent cache. Services that do not prefer website icons are never fetched automatically."}
-                    settingKey={"fetchMissingServiceIcons"}
-                    checked={appSettings.fetchMissingServiceIcons}
-                    onsave={saveAppSetting}
-                  />
                   <div class="setting-card" id="settings-option-refetchIcons">
                     <div class="setting-copy"><span class="setting-label">Refetch preferred website icons</span><span class="setting-description">Refresh only services whose Use website icon preference is enabled. Recipe-icon services are left untouched.</span></div>
                     <button class="secondary sm" onclick={refetchAllServiceIcons}>Refetch all…</button>
@@ -246,6 +325,19 @@
     color: var(--text); text-align: left; font: inherit;
   }
   .setting-card-stack { grid-template-columns: 1fr; align-items: stretch; gap: 10px; }
+  .performance-slider {
+    width: 100%; min-height: 22px; margin: 0; padding: 0;
+    border: 0; background: transparent; accent-color: var(--accent);
+  }
+  .performance-slider:focus-visible,
+  .performance-details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .performance-labels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); color: var(--muted); font-size: 12px; }
+  .performance-labels span:nth-child(2) { text-align: center; }
+  .performance-labels span:last-child { text-align: right; }
+  .performance-labels .current { color: var(--text); font-weight: 650; }
+  .performance-details summary { padding: 5px 2px; color: var(--text2); cursor: pointer; }
+  .performance-options { display: grid; gap: 8px; min-width: 0; padding: 0; margin: 8px 0 0; border: 0; }
+  .performance-options:disabled { opacity: 0.65; }
   .setting-copy { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .setting-label { color: var(--text2); font-size: 14px; line-height: 1.35; font-weight: 650; }
   .setting-description { max-width: 760px; color: var(--muted); font-size: 12.5px; line-height: 1.45; font-weight: 400; }

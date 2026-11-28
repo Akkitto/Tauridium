@@ -20,7 +20,8 @@ class Patch0410Tests(unittest.TestCase):
     hydrate = self.app.split("function hydrateServiceIcons", 1)[1].split("function markIconFailed", 1)[0]
     failed = self.app.split("function markIconFailed", 1)[1].split("function openContextServiceSettings", 1)[0]
     bulk = self.app.split("async function refetchAllServiceIcons", 1)[1].split("async function handleDelete", 1)[0]
-    self.assertIn("if (!appSettings.fetchMissingServiceIcons) return;", hydrate)
+    self.assertIn('appSettings.performanceMode === "performance" || !appSettings.fetchMissingServiceIcons', hydrate)
+    self.assertIn('appSettings.performanceMode !== "performance" && appSettings.fetchMissingServiceIcons', failed)
     self.assertIn("service.useFavicon === true", hydrate)
     self.assertIn("appSettings.fetchMissingServiceIcons && service.useFavicon === true", failed)
     self.assertIn("const preferred = services.filter((service) => service.useFavicon === true);", bulk)

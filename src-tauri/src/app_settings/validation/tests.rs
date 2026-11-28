@@ -58,7 +58,9 @@ fn patch_0901_download_toast_settings_survive_serialization_and_backup() {
 fn patch_0504_hibernation_remains_disabled_by_default() {
     let defaults = default_app_settings_value();
     assert_eq!(defaults["hibernationTimer"], json!(0));
-    assert_eq!(defaults["preloadServices"], json!(true));
+    assert_eq!(defaults["performanceMode"], json!("balanced"));
+    assert_eq!(defaults["preloadServices"], json!(false));
+    assert_eq!(defaults["serviceNotificationIntervalSeconds"], json!(4));
 }
 #[test]
 fn automatic_backup_settings_accept_only_supported_schedule_and_retention() {
@@ -309,4 +311,41 @@ fn feature_0400_settings_validate_oled_colors_keybindings_and_sandboxes() {
     settings["keybindings"]["quickServiceSwitch"] = json!("Ctrl+S");
     settings["serviceSandboxes"] = json!({ "service-a": "missing" });
     assert!(validate_app_settings_value(&settings).is_err());
+}
+
+#[test]
+fn legacy_preload_settings_keep_their_saved_behavior_and_polling_cadence() {
+    for (preload, mode) in [(true, "feature"), (false, "balanced")] {
+        let settings = merge_app_settings_value(&json!({"preloadServices": preload})).unwrap();
+        assert_eq!(settings["performanceMode"], mode);
+        assert_eq!(settings["preloadServices"], preload);
+        assert_eq!(settings["serviceNotificationIntervalSeconds"], 2);
+    }
+}
+
+#[test]
+fn sparse_performance_settings_get_their_preset_defaults_and_keep_explicit_overrides() {
+    let feature = merge_app_settings_value(&json!({"performanceMode": "feature"})).unwrap();
+    assert_eq!(feature["preloadServices"], true);
+    assert_eq!(feature["serviceNotificationIntervalSeconds"], 2);
+    let tuned = merge_app_settings_value(&json!({
+        "performanceMode": "feature",
+        "preloadServices": false,
+        "serviceNotificationIntervalSeconds": 15
+    }))
+    .unwrap();
+    assert_eq!(tuned["preloadServices"], false);
+    assert_eq!(tuned["serviceNotificationIntervalSeconds"], 15);
+}
+
+#[test]
+fn performance_mode_and_fine_tuning_are_validated_when_settings_are_loaded() {
+    assert!(merge_app_settings_value(&json!({"performanceMode": "unknown"})).is_err());
+    for invalid in [json!(1), json!(-2), json!(61), json!("4")] {
+        assert!(merge_app_settings_value(&json!({
+            "serviceNotificationIntervalSeconds": invalid
+        }))
+        .is_err());
+    }
+    assert!(merge_app_settings_value(&json!({"serviceNotificationIntervalSeconds": 0})).is_ok());
 }

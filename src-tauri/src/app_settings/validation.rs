@@ -81,8 +81,9 @@ pub(crate) fn default_app_settings_value() -> Value {
     settings.insert("grayscaleDim".into(), 50.into());
     settings.insert("sidebarServicesLocation".into(), "top".into());
     settings.insert("hibernationTimer".into(), 0.into());
-    settings.insert("preloadServices".into(), true.into());
-    settings.insert("fetchMissingServiceIcons".into(), true.into());
+    let performance = super::performance::PerformanceMode::default();
+    settings.insert("performanceMode".into(), performance.label().into());
+    performance.apply_preset(&mut settings);
     settings.insert("reloadToasts".into(), true.into());
     settings.insert("prettyServiceContextMenu".into(), true.into());
     settings.insert("sidebarServiceDragReorder".into(), true.into());
@@ -335,6 +336,17 @@ pub(crate) fn validate_app_settings_value(settings: &Value) -> Result<(), String
         if template.chars().count() > 240 || template.chars().any(char::is_control) {
             return Err(format!("App setting {key} is invalid"));
         }
+    }
+    if super::performance::PerformanceMode::parse(object.get("performanceMode")).is_none() {
+        return Err("App setting performanceMode is invalid".into());
+    }
+    if !matches!(
+        object
+            .get("serviceNotificationIntervalSeconds")
+            .and_then(Value::as_u64),
+        Some(0 | 2..=60)
+    ) {
+        return Err("Service notification checks require 0 or 2 to 60 seconds".into());
     }
     let theme = object
         .get("theme")
@@ -657,6 +669,9 @@ pub(crate) fn merge_app_settings_value(stored: &Value) -> Result<Value, String> 
     let base = value
         .as_object_mut()
         .ok_or_else(|| "Internal app settings defaults are invalid".to_string())?;
+    if let Some(mode) = super::performance::PerformanceMode::parse(stored.get("performanceMode")) {
+        mode.apply_preset(base);
+    }
     for (key, setting) in stored {
         if key == "keybindings" {
             let stored_bindings = setting
@@ -673,6 +688,19 @@ pub(crate) fn merge_app_settings_value(stored: &Value) -> Result<Value, String> 
             // 0.7.8 made single-instance reuse mandatory on Windows. Ignore the
             // retired opt-out when reading older app_settings.json files.
             base.insert(key.clone(), setting.clone());
+        }
+    }
+    if !stored.contains_key("performanceMode") {
+        if let Some(preload) = stored.get("preloadServices").and_then(Value::as_bool) {
+            use super::performance::PerformanceMode;
+            // Keep the saved preload toggle and the legacy two-second checks.
+            if preload {
+                base.insert(
+                    "performanceMode".into(),
+                    PerformanceMode::Feature.label().into(),
+                );
+            }
+            base.insert("serviceNotificationIntervalSeconds".into(), 2.into());
         }
     }
     validate_app_settings_value(&value)?;

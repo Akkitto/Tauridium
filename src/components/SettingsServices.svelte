@@ -223,13 +223,6 @@
                       <option value={300}>After 5 minutes</option>
                     </select>
                   </div>
-                  <SettingsToggle
-                    label={"Preload services"}
-                    description={"Load services in the background after startup for faster switching. This uses more memory."}
-                    settingKey={"preloadServices"}
-                    checked={appSettings.preloadServices}
-                    onsave={saveAppSetting}
-                  />
                 </div>
               </section>
 
