@@ -268,11 +268,9 @@ struct AppState {
     created: Mutex<HashSet<String>>, // service IDs for webviews already created
     known_services: Mutex<HashSet<String>>, // validated server/local identities, not renderer claims
     active: Mutex<Option<String>>,          // service ID currently displayed
-    unread: Mutex<HashMap<String, i64>>,    // unread count per service (for the dock badge)
+    badges: services::Badges,
     flags: Mutex<HashMap<String, ServiceFlags>>, // per-service settings (notification/mute/badge)
     notification_budget: Mutex<notification_security::Budget>,
-    badge_wakeup: std::sync::Condvar,
-    badge_epoch: std::sync::atomic::AtomicU64,
     settings: Mutex<Value>, // app settings cache (read by the poller, etc.)
     #[cfg(windows)]
     tracking_prevention_startup: Mutex<Value>, // immutable after setup; profile options require restart
@@ -604,6 +602,7 @@ fn build_native_application_menu(
 struct ServiceFlags {
     notif: bool,
     muted: bool,
+    #[cfg(not(windows))]
     badge: bool,
     indirect_badge: bool,
 }
@@ -614,6 +613,7 @@ impl Default for ServiceFlags {
         ServiceFlags {
             notif: true,
             muted: false,
+            #[cfg(not(windows))]
             badge: true,
             indirect_badge: false,
         }
@@ -2264,6 +2264,7 @@ fn show_main(app: &AppHandle) {
         let _ = w.show();
         let _ = w.set_focus();
     }
+    services::publish_badges(app);
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -2618,12 +2619,13 @@ fn main() {
             if let Some(win) = app.get_window("main") {
                 startup_diagnostics::log("primary", "window.events", "main window event handler registered");
                 win.on_window_event(move |event| match event {
-                    WindowEvent::Resized(_) => { service_menu::close(&handle); reposition_active(&handle); },
+                    WindowEvent::Resized(_) => { service_menu::close(&handle); reposition_active(&handle); services::publish_badges(&handle); },
                     // When focus returns (for example after closing devtools), reapply the
                     // layout because the service webview may have been resized and
                     // overlapped the sidebar.
                     WindowEvent::Focused(true) => {
                         reposition_active(&handle);
+                        services::publish_badges(&handle);
                         download_toast::refresh(&handle);
                         window_chrome::refresh(&handle);
                     },
@@ -2833,6 +2835,7 @@ fn main() {
             services::lifecycle::set_sidebar_width,
             set_presentation_titles,
             services::lifecycle::close_services,
+            services::badges::request_unread_snapshot,
             logout,
             services::commands::set_service_flags,
             services::commands::update_service,

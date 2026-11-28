@@ -2,7 +2,6 @@
   import type { ReorderPlacement } from "../lib/ui";
   import type { AppView } from "../lib/navigation";
 
-  import { ownValue } from "../lib/settingsMaps";
   import { serviceLabel } from "../lib/ui";
 
   interface Props {
@@ -27,7 +26,7 @@
     serviceIconFailed: (service: Service) => boolean;
     serviceIconInverted: (serviceId: string) => boolean;
     serviceOrderBusy: boolean;
-    unreadMap: Record<string, number>;
+    unreadMap: ReadonlyMap<string, number>;
     view: AppView;
     service: Service;
   }
@@ -59,6 +58,10 @@
     service,
   }: Props = $props();
 
+  const unread = $derived(
+    appSettings.performanceMode === "performance" || appSettings.serviceNotificationIntervalSeconds === 0
+      ? 0 : (unreadMap.get(service.id) ?? 0),
+  );
 </script>
 
 <div
@@ -86,8 +89,8 @@
       oncontextmenu={(e) => openServiceContextMenu(e, service)}
       onclick={(e) => onServiceRowClick(e, service)}
       onkeydown={(e) => openServiceContextMenuFromKeyboard(e, service)}
-      title={`${serviceLabel(service)}${hibernated.has(service.id) ? " · Hibernated" : ""}${(ownValue(unreadMap, service.id) ?? 0) > 0 ? ` · ${ownValue(unreadMap, service.id)} unread` : ""}`}
-      aria-label={`${serviceLabel(service)}${hibernated.has(service.id) ? ", hibernated" : ""}${(ownValue(unreadMap, service.id) ?? 0) > 0 ? `, ${ownValue(unreadMap, service.id)} unread` : ""}`}
+      title={`${serviceLabel(service)}${hibernated.has(service.id) ? " · Hibernated" : ""}${unread > 0 ? ` · ${unread} unread` : ""}`}
+      aria-label={`${serviceLabel(service)}${hibernated.has(service.id) ? ", hibernated" : ""}${unread > 0 ? `, ${unread} unread` : ""}`}
     >
       {#if serviceIconFailed(service)}
         <span class="dot">{serviceLabel(service).slice(0, 1).toUpperCase()}</span>
@@ -98,9 +101,9 @@
         <span class="srow-name">{serviceLabel(service)}</span>
       {/if}
       {#if hibernated.has(service.id) && !appSettings.sidebarCollapsed}<span class="zzz" title="Hibernated">💤</span>{/if}
-      {#if service.isBadgeEnabled !== false && (ownValue(unreadMap, service.id) ?? 0) > 0 && (service.isMuted !== true || appSettings.showMessageBadgeWhenMuted)}
+      {#if service.isBadgeEnabled !== false && unread > 0 && (service.isMuted !== true || appSettings.showMessageBadgeWhenMuted)}
         <span class="ubadge" class:muted={service.isMuted === true}>
-          {(ownValue(unreadMap, service.id) ?? 0) > 99 ? "99+" : (ownValue(unreadMap, service.id) ?? 0)}
+          {unread > 99 ? "99+" : unread}
         </span>
       {/if}
     </button>

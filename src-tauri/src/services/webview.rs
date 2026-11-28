@@ -6,6 +6,7 @@ use super::storage::storage_identifier;
 use crate::browser_privacy;
 use crate::local_profile::validate_recipe_id;
 
+use super::badges::BadgeView;
 use super::downloads::{
     ask_download_destination, download_filename, effective_download_directory,
     effective_download_preferences, sanitize_download_filename, suggested_download_filename,
@@ -29,7 +30,7 @@ use crate::{
     API_UA, HTTP,
 };
 use serde_json::Value;
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 use tauri::webview::DownloadEvent;
 use tauri::webview::NewWindowFeatures;
 use tauri::webview::NewWindowResponse;
@@ -532,9 +533,14 @@ pub(super) async fn create_service_webview(
     // engines may throttle hidden documents; Tauridium hibernation is a separate, explicit
     // close operation controlled by the global timer and the per-service opt-in.
     let sid_evt = service_id.to_string();
+    let badge_view = Arc::new(BadgeView::default());
+    let page_badges = Arc::clone(&badge_view);
     builder = builder.on_page_load(move |wv, payload| {
         let status = match payload.event() {
-            PageLoadEvent::Started => "loading",
+            PageLoadEvent::Started => {
+                page_badges.navigate(payload.url());
+                "loading"
+            }
             PageLoadEvent::Finished => {
                 wv.app_handle()
                     .state::<AppState>()
@@ -676,6 +682,7 @@ pub(super) async fn create_service_webview(
             ));
         }
     }
+    state.badges.register(service_id, badge_view, webview);
     state.created.lock().unwrap().insert(service_id.to_string());
     download_toast::restack(win.app_handle());
     service_menu::restack(win.app_handle());

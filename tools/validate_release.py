@@ -1511,7 +1511,7 @@ def main() -> int:
     'options.set_enable_tracking_prevention(!(is_remote_http && relax_tracking));',
     'else if cfg!(windows) {',
     'if let Some(ua) = ua.as_deref()',
-    'service.isBadgeEnabled !== false && (ownValue(unreadMap, service.id) ?? 0) > 0',
+    'service.isBadgeEnabled !== false && unread > 0',
     'Enable custom URL placeholders for this service',
     'showToast("Saved", "success")',
     '.toast.success { background: #187a45;',

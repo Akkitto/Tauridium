@@ -157,15 +157,9 @@ pub(crate) fn persist_app_settings(
             == performance::PerformanceMode::Performance);
     *cached = settings.clone();
     if before != after {
-        state
-            .badge_epoch
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        state.badge_wakeup.notify_one();
+        state.badges.update_interval(after);
     }
     drop(cached);
-    if before.is_some() && after.is_none() {
-        crate::services::clear_badges(app, state);
-    }
     #[cfg(windows)]
     if visibility_changed {
         crate::services::refresh_inactive_service_visibility(app, state);

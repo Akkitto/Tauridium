@@ -27,11 +27,14 @@ class NotificationSecurityTests(unittest.TestCase):
 
   def test_native_poller_rechecks_bounds_rate_and_authoritative_source(self):
     source = read_orchestration_sources(ROOT)
-    poller = source.split("fn start_badge_poller", 1)[1].split("fn default_app_settings", 1)[0]
-    self.assertIn("source_host=wv.url()", re.sub(r"\s+", "", poller))
+    poller = source.split("fn apply_poll", 1)[1]
+    self.assertIn("document.1 = url.host_str()", source)
+    self.assertIn("page_badges.navigate(payload.url())", source)
+    self.assertNotIn("snapshot.get(\"host\")", poller)
     for guard in ("res.len() > 64 * 1024", "arr.iter().take(8)", "notification_budget",
-                  "notification_security::text", ".clamp(0, 1_000_000)"):
+                  "notification_security::text", "service_badges::unread", "badges.current(id, view, epoch)"):
       self.assertIn(guard, poller)
+
 
 
 if __name__ == "__main__":

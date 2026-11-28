@@ -208,6 +208,10 @@ export function setServiceZoom(serviceId: string, zoomPercent: number): Promise<
 }
 
 // Push service notification/mute/badge settings respected by the Rust poller.
+export function requestUnreadSnapshot(reset: boolean): Promise<void> {
+  return invoke("request_unread_snapshot", { reset });
+}
+
 export function setServiceFlags(s: Service): Promise<void> {
   return invoke("set_service_flags", {
     serviceId: s.id,

@@ -25,6 +25,7 @@ commands.allow = [
   "close_services",
   "logout",
   "set_service_flags",
+  "request_unread_snapshot",
   "update_service",
   "create_service",
   "create_custom_website_service",

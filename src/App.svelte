@@ -29,6 +29,7 @@
   import ServicePicker from "./components/ServicePicker.svelte";
   import ServiceSettingsPanel from "./components/ServiceSettingsPanel.svelte";
   import { onDestroy, onMount, tick } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import SettingsSearch from "./SettingsSearch.svelte";
   import { SETTINGS_TABS, settingsTabLabel, type SettingsTab, type SettingsSearchEntry } from "./lib/settingsSearch";
 
@@ -39,7 +40,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { PhysicalPosition } from "@tauri-apps/api/dpi";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { prepareServiceMenu, presentServiceMenu, closeServiceMenu } from "./lib/api";
+  import { prepareServiceMenu, presentServiceMenu, closeServiceMenu, requestUnreadSnapshot } from "./lib/api";
   import { ServiceMenuController, captureMenuPointer, type ServiceMenuAction, type ServiceMenuRequest } from "./lib/serviceMenu";
   import { Menu } from "@tauri-apps/api/menu";
   import { accentFg, iconSrc, filterRecipes, snapIconSize, recipeIdFromName, recipeSourceLabel, normalizeWebsiteUrl, websiteName, looksLikeWebsite, orderedBySavedIds, orderWorkspacesForQuickSwitch, resolveStartupWorkspaceId, resolveStartupSidebarCollapsed, reorderVisibleSubset, reorderVisibleSubsetAt, reorderVisibleGroupAt, contiguousIdRange, type ReorderPlacement, serviceLabel, backupTimestamp, COLLAPSED_SIDEBAR_WIDTH_PX, DEFAULT_KEYBINDINGS, bindingStrokes, keyStrokeFromEvent, normalizeServiceZoomPercent, paged, duplicateServiceName, shortcutConflicts, stepServiceZoomPercent, sameDownloadPreference, type KeybindingAction } from "./lib/ui";
@@ -72,7 +73,16 @@
   let services = $state<Service[]>([]);
   let workspaces = $state<Workspace[]>([]);
   let activeId = $state<string | null>(null);
-  let unreadMap = $state<Record<string, number>>({});
+  const unreadMap = new SvelteMap<string, number>();
+  let unlistenUnread: (() => void) | undefined;
+
+  function refreshUnreadCounts(reset: boolean) {
+    requestUnreadSnapshot(reset).catch((error) => console.error("Unable to request unread counts", error));
+  }
+
+  function catchUpWithUnreadCounts() {
+    if (unlistenUnread && document.visibilityState === "visible") refreshUnreadCounts(false);
+  }
   let failedIcons = $state<Set<string>>(new Set());
   let failedWorkspaceIcons = $state<Set<string>>(new Set());
   let serviceIcons = $state<Record<string, string>>({});
@@ -553,6 +563,8 @@
   onDestroy(() => {
     auth.cancelReconnect();
     unlistenDownloadToastGeometry?.();
+    unlistenUnread?.();
+    document.removeEventListener("visibilitychange", catchUpWithUnreadCounts);
     unlistenServiceMenuAction?.();
     unlistenServiceMenuClosed?.();
     closeServiceContextMenu();
@@ -593,10 +605,15 @@
     darkMq?.addEventListener("change", () => {
       if (appSettings.theme === "system") applyTheme();
     });
-    listen<Record<string, number>>("unread", (e) => {
-      unreadMap = appSettings.performanceMode === "performance" || appSettings.serviceNotificationIntervalSeconds === 0
-        ? {} : e.payload;
+    unlistenUnread = await listen<{ reset: boolean; counts: Record<string, number> }>("unread", ({ payload }) => {
+      if (payload.reset) unreadMap.clear();
+      for (const [id, count] of Object.entries(payload.counts)) {
+        if (count > 0) unreadMap.set(id, count);
+        else unreadMap.delete(id);
+      }
     });
+    document.addEventListener("visibilitychange", catchUpWithUnreadCounts);
+    refreshUnreadCounts(true);
     listen<{ id: string; status: "loading" | "ready" }>("svc-status", (e) => {
       statusMap = { ...statusMap, [e.payload.id]: e.payload.status };
       if (e.payload.status === "ready") {

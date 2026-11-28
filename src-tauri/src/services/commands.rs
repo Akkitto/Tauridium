@@ -7,7 +7,7 @@ use crate::{
     save_local_profile, storage_security, AppState, ServiceFlags, API_UA, HTTP,
 };
 use serde_json::Value;
-use tauri::{AppHandle, Manager, State, Url};
+use tauri::{AppHandle, State, Url};
 
 use super::lifecycle::close_service_ids;
 
@@ -20,15 +20,27 @@ pub(crate) fn set_service_flags(
     badge: bool,
     indirect_badge: Option<bool>,
 ) {
-    state.flags.lock().unwrap().insert(
-        service_id,
-        ServiceFlags {
-            notif,
-            muted,
-            badge,
-            indirect_badge: indirect_badge.unwrap_or(false),
-        },
-    );
+    let flags = ServiceFlags {
+        notif,
+        muted,
+        #[cfg(not(windows))]
+        badge,
+        indirect_badge: indirect_badge.unwrap_or(false),
+    };
+    let previous = state
+        .flags
+        .lock()
+        .unwrap()
+        .insert(service_id.clone(), flags);
+    #[cfg(windows)]
+    let _ = (badge, previous);
+    #[cfg(not(windows))]
+    {
+        let previous = previous.unwrap_or_default();
+        if (previous.badge && !previous.muted) != (flags.badge && !flags.muted) {
+            state.badges.dock_flags_changed(&service_id);
+        }
+    }
 }
 
 fn finish_service_update(
@@ -252,11 +264,7 @@ pub(crate) async fn delete_service(
             return Err(format!("Service deletion failed: HTTP {}", res.status()));
         }
     }
-    if let Some(wv) = app.get_webview(&format!("svc-{service_id}")) {
-        let _ = wv.close();
-    }
-    state.created.lock().unwrap().remove(&service_id);
-    state.unread.lock().unwrap().remove(&service_id);
+    close_service_ids(&app, &state, std::slice::from_ref(&service_id));
     state.flags.lock().unwrap().remove(&service_id);
     icons::remove_cached(&app, &service_id);
     // Isolated services own their storage and can be purged safely. Shared sandbox data

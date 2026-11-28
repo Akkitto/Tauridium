@@ -72,6 +72,7 @@ mod tests {
         ] {
             for command in [
                 "get_app_metadata",
+                "request_unread_snapshot",
                 "get_support_information",
                 "copy_support_information",
                 "clear_service_cache",

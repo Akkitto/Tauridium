@@ -375,6 +375,7 @@ pub(crate) fn hide_all_services(app: AppHandle, state: State<'_, AppState>) {
 
 #[tauri::command]
 pub(crate) fn close_service(app: AppHandle, state: State<'_, AppState>, service_id: String) {
+    state.badges.remove([service_id.as_str()]);
     if let Some(wv) = app.get_webview(&format!("svc-{service_id}")) {
         let _ = wv.close();
     }
@@ -385,7 +386,6 @@ pub(crate) fn close_service(app: AppHandle, state: State<'_, AppState>, service_
         .lock()
         .unwrap()
         .remove(&service_id);
-    state.unread.lock().unwrap().remove(&service_id);
     if state.active.lock().unwrap().as_deref() == Some(service_id.as_str()) {
         *state.active.lock().unwrap() = None;
     }
@@ -400,6 +400,7 @@ pub(crate) fn set_sidebar_width(app: AppHandle, state: State<'_, AppState>, widt
 #[tauri::command]
 pub(crate) fn close_services(app: AppHandle, state: State<'_, AppState>) {
     let created: Vec<String> = state.created.lock().unwrap().drain().collect();
+    state.badges.remove(&created);
     for sid in created {
         if let Some(wv) = app.get_webview(&format!("svc-{sid}")) {
             let _ = wv.close();
@@ -408,20 +409,16 @@ pub(crate) fn close_services(app: AppHandle, state: State<'_, AppState>) {
     *state.active.lock().unwrap() = None;
     state.preloading.lock().unwrap().clear();
     state.download_workspaces.lock().unwrap().clear();
-    state.unread.lock().unwrap().clear();
-    if let Some(win) = app.get_window("main") {
-        let _ = win.set_badge_count(None);
-    }
 }
 
 pub(super) fn close_service_ids(app: &AppHandle, state: &AppState, service_ids: &[String]) {
     let ids: HashSet<&str> = service_ids.iter().map(String::as_str).collect();
+    state.badges.remove(service_ids);
     for service_id in service_ids {
         if let Some(wv) = app.get_webview(&format!("svc-{service_id}")) {
             let _ = wv.close();
         }
         state.created.lock().unwrap().remove(service_id);
-        state.unread.lock().unwrap().remove(service_id);
     }
     if state
         .active
