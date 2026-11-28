@@ -8,6 +8,7 @@ pub(crate) mod lifecycle;
 pub(crate) mod navigation;
 mod shortcuts;
 mod storage;
+pub(crate) mod suspension;
 mod webview;
 
 pub(crate) use badges::{publish_badges, start_badge_poller, Badges};

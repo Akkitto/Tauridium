@@ -291,8 +291,11 @@ describe("service unread badge preferences", () => {
       iconUrl: null, isEnabled: true, isIndirectMessageBadgeEnabled: indirect };
     await setServiceFlags(service);
     expect(mocks.invoke).toHaveBeenCalledWith("set_service_flags", {
-      serviceId: "badge-test", notif: true, muted: false, badge: true,
-      indirectBadge: indirect === true,
+      request: {
+        serviceId: "badge-test", notif: true, muted: false, badge: true,
+        indirectBadge: indirect === true,
+        hibernation: false,
+      },
     });
   });
 });

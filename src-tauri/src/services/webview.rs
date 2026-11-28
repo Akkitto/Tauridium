@@ -415,6 +415,16 @@ pub(super) async fn create_service_webview(
         return Ok(outcome);
     }
     let label = format!("svc-{service_id}");
+    #[cfg(windows)]
+    let suspension = super::suspension::windows::preference_for(state, service_id, recipe_id, &url);
+    #[cfg(windows)]
+    let initial_url = if suspension.is_some() {
+        Url::parse("about:blank").expect("known bootstrap URL")
+    } else {
+        url.clone()
+    };
+    #[cfg(not(windows))]
+    let initial_url = url;
 
     // User agent precedence: per-service override, global setting, Google compatibility UA,
     // then the platform default. On Windows, leave the UA unset so WebView2 reports its native
@@ -464,7 +474,7 @@ pub(super) async fn create_service_webview(
     let shortcut_nonce_for_navigation = service_shortcut_nonce.clone();
     let new_window_app = win.app_handle().clone();
     let new_window_label = label.clone();
-    let mut builder = WebviewBuilder::new(label, WebviewUrl::External(url))
+    let mut builder = WebviewBuilder::new(label, WebviewUrl::External(initial_url))
         // Service pages must receive native HTML5 file drops (including File objects).
         // Tauri's default handler intercepts them and disables WebView2 external drops;
         // the main shell's dragDropEnabled setting does not apply to these child views.
@@ -543,8 +553,14 @@ pub(super) async fn create_service_webview(
     let badge_view = Arc::new(BadgeView::default());
     let page_badges = Arc::clone(&badge_view);
     let page_creation = creation.clone();
+    #[cfg(windows)]
+    let observes_suspension = suspension.is_some();
     builder = builder.on_page_load(move |wv, payload| {
         if !page_creation.is_current() {
+            return;
+        }
+        #[cfg(windows)]
+        if observes_suspension && payload.url().as_str() == "about:blank" {
             return;
         }
         let status = match payload.event() {
@@ -688,11 +704,32 @@ pub(super) async fn create_service_webview(
     if !creation.commit(|| {
         state
             .badges
-            .register(service_id, badge_view, webview.clone());
+            .register(service_id, Arc::clone(&badge_view), webview.clone());
         state.created.lock().unwrap().insert(service_id.to_string());
     }) {
         let _ = webview.close();
         return Ok(PreloadOutcome::Complete);
+    }
+    #[cfg(windows)]
+    if let Some(preference) = suspension {
+        if super::suspension::windows::install(
+            &webview,
+            service_id,
+            preference,
+            url.clone(),
+            badge_view,
+            creation.clone(),
+        )
+        .is_err()
+        {
+            // Preserve availability when the platform callback cannot be scheduled.
+            if let Err(error) = webview.navigate(url) {
+                state.badges.remove([service_id]);
+                state.created.lock().unwrap().remove(service_id);
+                let _ = webview.close();
+                return Err(format!("Unable to start the service: {error}"));
+            }
+        }
     }
     download_toast::restack(win.app_handle());
     service_menu::restack(win.app_handle());

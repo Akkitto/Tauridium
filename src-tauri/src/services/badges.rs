@@ -49,6 +49,11 @@ impl BadgeView {
         document.1 = url.host_str().map(str::to_owned);
     }
 
+    #[cfg(windows)]
+    pub(super) fn is_evaluating(&self) -> bool {
+        self.evaluating.load(Ordering::Relaxed)
+    }
+
     fn reserve(self: &Arc<Self>) -> Option<Evaluation> {
         self.evaluating
             .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
@@ -332,6 +337,10 @@ fn poll_views(app: &AppHandle, epoch: u64) {
         },
     ) in views
     {
+        #[cfg(windows)]
+        if super::suspension::windows::skip_badge_poll(webview.label()) {
+            continue;
+        }
         let Some(evaluation) = view.reserve() else {
             continue;
         };
@@ -339,6 +348,8 @@ fn poll_views(app: &AppHandle, epoch: u64) {
         let app = app.clone();
         if let Err(error) = webview.eval_with_callback(BADGE_POLL_SCRIPT, move |res| {
             apply_poll(&app, &id, evaluation.view(), epoch, document, &res);
+            #[cfg(windows)]
+            super::suspension::windows::badge_poll_finished(&id, evaluation.view());
         }) {
             eprintln!("Unable to evaluate a service's badge state: {error}");
         }

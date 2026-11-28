@@ -602,8 +602,9 @@ fn build_native_application_menu(
 struct ServiceFlags {
     notif: bool,
     muted: bool,
-    #[cfg(not(windows))]
     badge: bool,
+    #[cfg(windows)]
+    hibernation: bool,
     indirect_badge: bool,
 }
 
@@ -613,8 +614,9 @@ impl Default for ServiceFlags {
         ServiceFlags {
             notif: true,
             muted: false,
-            #[cfg(not(windows))]
             badge: true,
+            #[cfg(windows)]
+            hibernation: false,
             indirect_badge: false,
         }
     }
@@ -2842,6 +2844,7 @@ fn main() {
             get_workspaces,
             services::lifecycle::show_service,
             services::lifecycle::preload_service,
+            services::lifecycle::set_service_suspension,
             get_service_icon,
             copy_service_icon_cache,
             fetch_workspace_icon_url,

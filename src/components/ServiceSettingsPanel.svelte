@@ -28,6 +28,8 @@
     osKind: "mac" | "win" | "linux";
     sandboxAssignmentBusy: boolean;
     saveServiceDownloadOverride: (serviceId: string, preference: DownloadPreferenceOverride | null) => Promise<void>;
+    saveServiceSuspension: (service: Service, idleSeconds: number | null) => Promise<void>;
+    serviceSuspensionBusy: boolean;
     saveServiceIconInversion: (serviceId: string, inverted: boolean) => Promise<void>;
     saveTrackingException: (serviceId: string, enabled: boolean) => Promise<void>;
     serviceDownloadOverride: (serviceId: string) => DownloadPreferenceOverride | null;
@@ -60,6 +62,8 @@
     sandboxAssignmentBusy,
     saveServiceDownloadOverride,
     saveServiceIconInversion,
+    saveServiceSuspension,
+    serviceSuspensionBusy,
     saveTrackingException,
     serviceDownloadOverride,
     serviceIconInverted,
@@ -73,6 +77,11 @@
   const settingsServiceId = $derived(settingsSvc.id);
   const settingsServiceDownload = $derived(serviceDownloadOverride(settingsServiceId));
   const settingsServiceZoom = $derived(serviceZoomPercent(settingsServiceId));
+  const suspension = $derived(ownValue(appSettings.serviceWebviewSuspension, settingsServiceId));
+  const suspensionNeedsContinuousWork = $derived(
+    Boolean(serviceSandboxId(settingsServiceId)) || settingsSvc.isNotificationEnabled !== false || settingsSvc.isBadgeEnabled !== false ||
+    (appSettings.hibernationTimer > 0 && settingsSvc.isHibernationEnabled === true),
+  );
 </script>
 
 <div class="panel">
@@ -185,6 +194,45 @@
             checked={settingsSvc.isWakeUpEnabled === true}
             onsave={serviceEditor.saveSetting}
           />
+
+          {#if osKind === "win"}
+            <div class="set-title">WebView2 suspension</div>
+            <div class="setrow">
+              <label class="row-toggle">
+                <input type="checkbox" checked={Boolean(suspension)}
+                  disabled={serviceSuspensionBusy || (!suspension && suspensionNeedsContinuousWork)}
+                  onchange={(event) => {
+                    const enabled = event.currentTarget.checked;
+                    event.currentTarget.checked = Boolean(suspension);
+                    void saveServiceSuspension(settingsSvc, enabled ? 120 : null);
+                  }} />
+                <span>Allow this service to suspend when invisible</span>
+              </label>
+              <p class="desc">Enable only for a service that can pause messaging, sign-in refreshes and sync while hidden. Safety checks begin the next time the service opens.</p>
+              {#if suspensionNeedsContinuousWork}
+                <p class="desc">Suspension requires an isolated session, notifications and unread badges off, and hibernation inactive.</p>
+              {/if}
+            </div>
+            {#if suspension}
+              <div class="setrow">
+                <label class="block">
+                  Inactivity before suspension (seconds)
+                  <input type="number" min="30" max="3600" step="1" value={suspension.idleSeconds}
+                    disabled={serviceSuspensionBusy || suspensionNeedsContinuousWork}
+                    onchange={(event) => {
+                      const seconds = event.currentTarget.valueAsNumber;
+                      if (!event.currentTarget.checkValidity() || !Number.isInteger(seconds)) {
+                        event.currentTarget.reportValidity();
+                        event.currentTarget.value = String(suspension?.idleSeconds ?? 120);
+                        return;
+                      }
+                      event.currentTarget.value = String(suspension?.idleSeconds ?? 120);
+                      void saveServiceSuspension(settingsSvc, seconds);
+                    }} />
+                </label>
+              </div>
+            {/if}
+          {/if}
 
           <div class="set-title">Page zoom</div>
           <div class="setrow">

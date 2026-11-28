@@ -11,20 +11,37 @@ use tauri::{AppHandle, State, Url};
 
 use super::lifecycle::close_service_ids;
 
-#[tauri::command]
-pub(crate) fn set_service_flags(
-    state: State<'_, AppState>,
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ServiceFlagsRequest {
     service_id: String,
     notif: bool,
     muted: bool,
     badge: bool,
     indirect_badge: Option<bool>,
+    hibernation: Option<bool>,
+}
+
+#[tauri::command]
+pub(crate) fn set_service_flags(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: ServiceFlagsRequest,
 ) {
+    let ServiceFlagsRequest {
+        service_id,
+        notif,
+        muted,
+        badge,
+        indirect_badge,
+        hibernation,
+    } = request;
     let flags = ServiceFlags {
         notif,
         muted,
-        #[cfg(not(windows))]
         badge,
+        #[cfg(windows)]
+        hibernation: hibernation.unwrap_or(false),
         indirect_badge: indirect_badge.unwrap_or(false),
     };
     let previous = state
@@ -33,7 +50,12 @@ pub(crate) fn set_service_flags(
         .unwrap()
         .insert(service_id.clone(), flags);
     #[cfg(windows)]
-    let _ = (badge, previous);
+    {
+        let _ = previous;
+        super::suspension::windows::refresh(&app);
+    }
+    #[cfg(not(windows))]
+    let _ = (app, hibernation);
     #[cfg(not(windows))]
     {
         let previous = previous.unwrap_or_default();

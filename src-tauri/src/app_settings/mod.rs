@@ -155,6 +155,11 @@ pub(crate) fn persist_app_settings(
         == performance::PerformanceMode::Performance)
         != (performance::PerformanceMode::from_settings(settings)
             == performance::PerformanceMode::Performance);
+    #[cfg(windows)]
+    let suspension_changed = cached.get(crate::services::suspension::SETTINGS_KEY)
+        != settings.get(crate::services::suspension::SETTINGS_KEY)
+        || cached.get("hibernationTimer") != settings.get("hibernationTimer")
+        || cached.get("serviceSandboxes") != settings.get("serviceSandboxes");
     *cached = settings.clone();
     if before != after {
         state.badges.update_interval(after);
@@ -163,6 +168,10 @@ pub(crate) fn persist_app_settings(
     #[cfg(windows)]
     if visibility_changed {
         crate::services::refresh_inactive_service_visibility(app, state);
+    }
+    #[cfg(windows)]
+    if suspension_changed {
+        crate::services::suspension::windows::refresh(app);
     }
     Ok(())
 }

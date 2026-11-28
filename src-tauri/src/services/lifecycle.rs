@@ -106,6 +106,7 @@ pub(crate) fn refresh_inactive_service_visibility(app: &AppHandle, state: &AppSt
             }
         }
     }
+    super::suspension::windows::refresh(app);
 }
 
 pub(super) fn activate_service_webview(
@@ -136,6 +137,8 @@ pub(super) fn activate_service_webview(
     for sid in created {
         if let Some(wv) = app.get_webview(&format!("svc-{sid}")) {
             if sid == service_id {
+                #[cfg(windows)]
+                super::suspension::windows::activate(&wv);
                 let _ = wv.set_position(pos);
                 let _ = wv.set_size(size);
                 let _ = wv.show();
@@ -151,6 +154,8 @@ pub(super) fn activate_service_webview(
         download_toast::restack(app);
         service_menu::restack(app);
     }
+    #[cfg(windows)]
+    super::suspension::windows::refresh(app);
     activated
 }
 
@@ -319,6 +324,8 @@ pub(crate) fn hide_service_webviews(app: &AppHandle, state: &AppState) {
         }
     }
     *state.active.lock().unwrap() = None;
+    #[cfg(windows)]
+    super::suspension::windows::refresh(app);
     // A hidden child webview can retain keyboard focus on Windows. Explicitly focus the
     // shell webview so Esc and shortcut toggles immediately work in quick switchers and
     // every other full-screen Tauridium panel opened from a focused service.
@@ -363,7 +370,10 @@ pub(crate) fn close_services(app: AppHandle, state: State<'_, AppState>) {
     let created: Vec<String> = state.created.lock().unwrap().drain().collect();
     state.badges.remove(&created);
     for sid in created {
-        if let Some(wv) = app.get_webview(&format!("svc-{sid}")) {
+        let label = format!("svc-{sid}");
+        #[cfg(windows)]
+        super::suspension::windows::detach(&app, label.clone());
+        if let Some(wv) = app.get_webview(&label) {
             let _ = wv.close();
         }
     }
@@ -376,7 +386,10 @@ pub(super) fn close_service_ids(app: &AppHandle, state: &AppState, service_ids: 
     state.creations.cancel(service_ids);
     state.badges.remove(service_ids);
     for service_id in service_ids {
-        if let Some(wv) = app.get_webview(&format!("svc-{service_id}")) {
+        let label = format!("svc-{service_id}");
+        #[cfg(windows)]
+        super::suspension::windows::detach(app, label.clone());
+        if let Some(wv) = app.get_webview(&label) {
             let _ = wv.close();
         }
         state.created.lock().unwrap().remove(service_id);
@@ -400,4 +413,81 @@ pub(super) fn close_service_ids(app: &AppHandle, state: &AppState, service_ids: 
     {
         *state.desired_active.lock().unwrap() = None;
     }
+}
+
+#[tauri::command]
+pub(crate) async fn set_service_suspension(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: ServiceViewRequest,
+    idle_seconds: Option<u32>,
+) -> Result<serde_json::Value, String> {
+    use super::suspension::{Preference, SETTINGS_KEY};
+    use crate::app_settings::validation::merge_app_settings_value;
+    if !cfg!(windows) {
+        return Err("Service suspension requires Windows and WebView2".into());
+    }
+    let id = request.service_id;
+    crate::require_known_service(&state, &id)?;
+    let preference = if let Some(idle_seconds) = idle_seconds {
+        if sandbox_for_service(&state.settings.lock().unwrap(), &id).is_some() {
+            return Err("WebView2 suspension requires an isolated service session".into());
+        }
+        let flags = state
+            .flags
+            .lock()
+            .unwrap()
+            .get(&id)
+            .copied()
+            .unwrap_or_default();
+        if flags.notif || flags.badge {
+            return Err(
+                "Turn off notifications and unread badges for this service before opting in".into(),
+            );
+        }
+        let data = app
+            .path()
+            .app_data_dir()
+            .map_err(|error| error.to_string())?;
+        let config = super::navigation::recipe_config(&app, &data, &request.recipe_id).await?;
+        let templates = super::navigation::service_custom_url_template_values(
+            &state.settings.lock().unwrap(),
+            &id,
+        );
+        let url = super::navigation::resolve_url(
+            &config,
+            request.custom_url.as_deref(),
+            request.team.as_deref(),
+            &templates,
+        )?;
+        let url =
+            tauri::Url::parse(&url).map_err(|_| "Unable to determine the service's web origin")?;
+        let preference = Preference {
+            recipe_id: request.recipe_id,
+            origin: url.origin().ascii_serialization(),
+            idle_seconds,
+        };
+        preference.validate()?;
+        Some(preference)
+    } else {
+        None
+    };
+    let _write = state.settings_write.lock().unwrap();
+    crate::require_known_service(&state, &id)?;
+    let mut settings = crate::app_settings::read_app_settings_value(&app);
+    let policies = settings
+        .get_mut(SETTINGS_KEY)
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or("Service suspension settings are unavailable")?;
+    if let Some(preference) = preference {
+        policies.insert(
+            id,
+            serde_json::to_value(preference).map_err(|error| error.to_string())?,
+        );
+    } else {
+        policies.remove(&id);
+    }
+    let settings = merge_app_settings_value(&settings)?;
+    crate::app_settings::persist_app_settings(&app, &state, &settings)?;
+    Ok(settings)
 }

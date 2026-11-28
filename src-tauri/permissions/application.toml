@@ -14,6 +14,7 @@ commands.allow = [
   "get_workspaces",
   "show_service",
   "preload_service",
+  "set_service_suspension",
   "get_service_icon",
   "copy_service_icon_cache",
   "fetch_workspace_icon_url",

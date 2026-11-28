@@ -50,6 +50,7 @@ export function createAppSettingsDefaults(): AppSettings {
     serviceIconInversions: {},
     trackingPreventionExceptions: {},
     serviceZoomLevels: {},
+    serviceWebviewSuspension: {},
     serviceOrder: [],
     workspaceOrder: [],
     workspaceQuickSwitchOrder: "custom",

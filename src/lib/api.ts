@@ -154,6 +154,10 @@ export function reloadInactiveService(s: Service): Promise<PreloadOutcome> {
   return invoke("preload_service", { request: serviceViewRequest(s, null), explicitReload: true });
 }
 
+export function setServiceSuspension(service: Service, idleSeconds: number | null): Promise<AppSettings> {
+  return invoke("set_service_suspension", { request: serviceViewRequest(service), idleSeconds });
+}
+
 export function closeService(serviceId: string): Promise<void> {
   return invoke("close_service", { serviceId });
 }
@@ -223,11 +227,14 @@ export function requestUnreadSnapshot(reset: boolean): Promise<void> {
 
 export function setServiceFlags(s: Service): Promise<void> {
   return invoke("set_service_flags", {
-    serviceId: s.id,
-    notif: s.isNotificationEnabled !== false,
-    muted: s.isMuted === true,
-    badge: s.isBadgeEnabled !== false,
-    indirectBadge: s.isIndirectMessageBadgeEnabled === true,
+    request: {
+      serviceId: s.id,
+      notif: s.isNotificationEnabled !== false,
+      muted: s.isMuted === true,
+      badge: s.isBadgeEnabled !== false,
+      indirectBadge: s.isIndirectMessageBadgeEnabled === true,
+      hibernation: s.isHibernationEnabled === true,
+    },
   });
 }
 
@@ -391,6 +398,7 @@ export interface AppSettings {
   serviceIconInversions: Record<string, boolean>;
   trackingPreventionExceptions: Record<string, boolean>;
   serviceZoomLevels: Record<string, number>;
+  serviceWebviewSuspension: Record<string, { recipeId: string; origin: string; idleSeconds: number }>;
   serviceOrder: string[];
   workspaceOrder: string[];
   workspaceQuickSwitchOrder: "custom" | "customReverse" | "alphabetical" | "alphabeticalReverse" | "recent" | "recentReverse";

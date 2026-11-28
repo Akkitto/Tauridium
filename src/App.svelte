@@ -55,7 +55,7 @@
   function confirmAsk(message: string): Promise<boolean> {
     return ask(message, { title: "Tauridium", kind: "warning" });
   }
-  import { getServices, getWorkspaces, logout, showService, preloadService, reloadInactiveService, closeService, hibernateService, closeServices, hideServices, setServiceFlags, updateService, createService, createCustomWebsiteService, deleteService, clearServiceCache, getServiceIcon, copyServiceIconCache, clearSandbox, listRecipes, getRecipeStorageInfo, saveCustomRecipe, importCustomRecipe, updateWorkspace, deleteWorkspace, getAppSettings, getWindowChrome, getDistributionInfo, setAppSettings, setServiceOrder, setWorkspaceOrder, syncServicesMenu, setSidebarWidth, setPresentationTitles, exportPortableBundle, exportServiceBundle, getAppMetadata, openExternalUrl, reloadTauridium, showServiceToastOverlay, setServiceZoom, toggleDeveloperTools, type MeUser, type Service, type Workspace, type RecipePreview, type RecipeDraft, type RecipeStorageInfo, type AppSettings, type DistributionInfo, type SandboxDefinition, type PortablePayload, type AppMetadata, type DownloadPreferenceOverride } from "./lib/api";
+  import { getServices, getWorkspaces, logout, showService, preloadService, reloadInactiveService, closeService, hibernateService, closeServices, hideServices, setServiceFlags, updateService, createService, createCustomWebsiteService, deleteService, clearServiceCache, getServiceIcon, copyServiceIconCache, clearSandbox, listRecipes, getRecipeStorageInfo, saveCustomRecipe, importCustomRecipe, updateWorkspace, deleteWorkspace, getAppSettings, getWindowChrome, getDistributionInfo, setAppSettings, setServiceOrder, setWorkspaceOrder, syncServicesMenu, setSidebarWidth, setPresentationTitles, exportPortableBundle, exportServiceBundle, getAppMetadata, openExternalUrl, reloadTauridium, showServiceToastOverlay, setServiceZoom, setServiceSuspension, toggleDeveloperTools, type MeUser, type Service, type Workspace, type RecipePreview, type RecipeDraft, type RecipeStorageInfo, type AppSettings, type DistributionInfo, type SandboxDefinition, type PortablePayload, type AppMetadata, type DownloadPreferenceOverride } from "./lib/api";
 
     const auth = createAuthController({
     get error() { return error; },
@@ -860,6 +860,21 @@
 
   function decreaseServiceZoom(service: Service): Promise<void> {
     return queueServiceZoom(service, (current) => stepServiceZoomPercent(current, -1));
+  }
+
+  let serviceSuspensionBusy = $state(false);
+
+  async function saveServiceSuspension(service: Service, idleSeconds: number | null) {
+    if (serviceSuspensionBusy) return;
+    serviceSuspensionBusy = true;
+    try {
+      appSettings = await setServiceSuspension(service, idleSeconds);
+      showServiceSettingsSaved(service.id);
+    } catch (err) {
+      error = `Unable to update service suspension: ${err}`;
+    } finally {
+      serviceSuspensionBusy = false;
+    }
   }
 
   function resetServiceZoom(service: Service): Promise<void> {
@@ -1811,7 +1826,8 @@
         Object.hasOwn(appSettings.serviceShortcutCaptureOverrides, s.id) ||
         ownValue(appSettings.serviceDownloadSettings, s.id) ||
         ownValue(appSettings.serviceIconInversions, s.id) === true ||
-        ownValue(appSettings.serviceZoomLevels, s.id)
+        ownValue(appSettings.serviceZoomLevels, s.id) ||
+        ownValue(appSettings.serviceWebviewSuspension, s.id)
       ) {
         const serviceSandboxes = { ...appSettings.serviceSandboxes };
         const serviceCustomUrlTemplates = { ...appSettings.serviceCustomUrlTemplates };
@@ -1825,6 +1841,8 @@
         delete serviceDownloadSettings[s.id];
         delete serviceIconInversions[s.id];
         delete serviceZoomLevels[s.id];
+        const serviceWebviewSuspension = { ...appSettings.serviceWebviewSuspension };
+        delete serviceWebviewSuspension[s.id];
         appSettings = await setAppSettings({
           serviceSandboxes,
           serviceCustomUrlTemplates,
@@ -1832,6 +1850,7 @@
           serviceDownloadSettings,
           serviceIconInversions,
           serviceZoomLevels,
+          serviceWebviewSuspension,
         });
       }
       await reconcileSavedOrders();
@@ -2948,6 +2967,8 @@
         {sandboxAssignmentBusy}
         {saveServiceDownloadOverride}
         {saveServiceIconInversion}
+        {saveServiceSuspension}
+        {serviceSuspensionBusy}
         {saveTrackingException}
         {serviceDownloadOverride}
         {serviceIconInverted}

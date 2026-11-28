@@ -21,7 +21,8 @@ class ServiceFileDropTests(unittest.TestCase):
     create = MAIN.split("async fn create_service_webview", 1)[1].split(
       "struct ServiceViewRequest", 1
     )[0]
-    self.assertNotIn("#[cfg", create.split(".disable_drag_drop_handler()", 1)[0])
+    builder = create.split("let mut builder = WebviewBuilder::new(", 1)[1]
+    self.assertNotIn("#[cfg", builder.split(".disable_drag_drop_handler()", 1)[0])
 
   def test_active_and_preloaded_views_use_the_same_drop_policy(self) -> None:
     for name in ("show_service", "preload_service"):

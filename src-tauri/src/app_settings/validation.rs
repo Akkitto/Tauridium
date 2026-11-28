@@ -105,6 +105,10 @@ pub(crate) fn default_app_settings_value() -> Value {
         "serviceZoomLevels".into(),
         Value::Object(serde_json::Map::new()),
     );
+    settings.insert(
+        crate::services::suspension::SETTINGS_KEY.into(),
+        Value::Object(serde_json::Map::new()),
+    );
     settings.insert("serviceOrder".into(), Value::Array(Vec::new()));
     settings.insert("workspaceOrder".into(), Value::Array(Vec::new()));
     settings.insert("workspaceQuickSwitchOrder".into(), "custom".into());
@@ -599,6 +603,9 @@ pub(crate) fn validate_app_settings_value(settings: &Value) -> Result<(), String
         return Err("App setting serviceIconInversions is invalid".into());
     }
     validate_service_zoom_levels(object.get("serviceZoomLevels"))?;
+    crate::services::suspension::validate_settings(
+        object.get(crate::services::suspension::SETTINGS_KEY),
+    )?;
     browser_privacy::validate(object.get("trackingPreventionExceptions"))?;
     validate_keybindings(object.get("keybindings"))?;
     validate_sandboxes(object.get("sandboxes"), object.get("serviceSandboxes"))?;
