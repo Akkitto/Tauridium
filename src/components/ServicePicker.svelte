@@ -63,7 +63,6 @@
             <h2>Add a service</h2>
             <button class="link" onclick={backToService}>✕ close</button>
           </div>
-          <p class="notice">⚠️ Passkey / biometric sign-in (Touch ID, security keys) isn't supported in the embedded webview. On a service's login screen, choose "try another way" and use a password + authenticator code (TOTP) or a phone prompt instead.</p>
 
           <div class="add-tabs" role="tablist" aria-label="Add service method">
             <button class:active={addMode === "catalog"} onclick={() => (addMode = "catalog")}>Recipes</button>
