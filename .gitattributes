@@ -42,3 +42,6 @@ vendor/tauri-plugin-window-state/** text eol=lf
 
 # Preserve reviewed registry/backport bytes across Windows checkouts.
 vendor/picomatch/** -text
+
+# Badge adapters verify these upstream bytes.
+tools/fixtures/badges/*.js text eol=lf

@@ -13,6 +13,8 @@ const poll = readFileSync(path.join(root, 'src-tauri/src/service_badge_poll.js')
 const bridgePath = path.join(root, 'src-tauri/src/service_badges.js');
 const bridge = existsSync(bridgePath) ? readFileSync(bridgePath, 'utf8') : '';
 const badgeNative = readFileSync(path.join(root, 'src-tauri/src/service_badges.rs'), 'utf8');
+const scopedAdapter = (name) =>
+  badgeNative.match(new RegExp('const ' + name.toUpperCase() + '_SCOPE: &str = r#"([\\s\\S]*?)"#;'))?.[1];
 const githubFallback = badgeNative.match(/const GITHUB_BADGE_FALLBACK_JS: &str = r#"([\s\S]*?)"#;/)?.[1] ?? '';
 
 function environment({ loading = false, counts = {}, title = '', meta = null, nativeMarker = false, observe = true } = {}) {
@@ -53,8 +55,15 @@ function environment({ loading = false, counts = {}, title = '', meta = null, na
     useRecipe(source) { run(preamble + source + raw('RECIPE_SUFFIX')); },
     recipe(name, pinned = true) { run(preamble + (pinned && name === 'github' ? githubFallback : '') + readFileSync(path.join(__dirname, 'fixtures/badges', `${name}.js`), 'utf8') + raw('RECIPE_SUFFIX')); },
     ready(value = meta) { meta = value; document.readyState = 'interactive'; listeners.get('DOMContentLoaded')?.(); },
-    tick(ack = null, foreground = false, delivery = true) {
-      return JSON.parse(JSON.stringify(window.__pakePollBadges(ack, foreground, delivery)));
+    migratedRecipe(name) {
+      const script = readFileSync(path.join(__dirname, 'fixtures/badges', name + '.js'), 'utf8');
+      const adapter = scopedAdapter(name);
+      assert.ok(adapter);
+      run(preamble + (name === 'github' ? githubFallback : '') +
+        script.replace('Ferdium.loop(getMessages);', adapter) + raw('RECIPE_SUFFIX'));
+    },
+    tick(ack = null, foreground = false, delivery = true, interval = 2000, notesSince = null) {
+      return JSON.parse(JSON.stringify(window.__pakePollBadges(ack, foreground, delivery, interval, notesSince)));
     },
     badge() { return JSON.parse(JSON.stringify(window.__pakeBadge)); },
   };
@@ -332,4 +341,49 @@ test('stable badge snapshots are acknowledged independently of notification drai
   assert.deepEqual(e.tick('7,3,4,'), { u: 7, b: { direct: 3, indirect: 4 }, a: 0 });
   assert.equal(e.tick('7,3,4,0'), null);
   assert(e.tick(null), 'a new native epoch can request a full snapshot again');
+});
+
+test('migrated Discord observes a bounded server list and title and clears on changes', () => {
+  const e = environment({ title: '• Discord' });
+  const node = () => ({ nodeType: 1, ownerDocument: e.document, isConnected: true });
+  const mentions = '[class*="lowerBadge_"] [class*="numberBadge_"]';
+  e.counts['[data-list-id="guildsnav"]'] = node();
+  e.counts['head > title'] = node();
+  e.counts[mentions] = [{ textContent: '7' }];
+  e.migratedRecipe('discord');
+  assert.deepEqual(e.tick().b, { direct: 7, indirect: 1 });
+  const ack = e.window.__pakeBadgeKey();
+  assert.equal(e.tick(ack), null);
+  assert.equal(e.observers.length, 1);
+
+  e.counts[mentions] = [];
+  e.document.title = 'Discord';
+  e.observers[0].notify();
+  assert.deepEqual(e.tick(ack).b, { direct: 0, indirect: 0 });
+});
+
+test('migrated GitHub refreshes a detached badge scope', () => {
+  const e = environment();
+  const anchor = { nodeType: 1, ownerDocument: e.document, isConnected: true };
+  const button = '#AppHeader-notifications-button';
+  const indicator = button + '.AppHeader-button--hasIndicator, [data-target="notification-indicator.badge"]:not([hidden])';
+  e.counts[button] = anchor;
+  e.counts[indicator] = [{}];
+  e.migratedRecipe('github');
+  assert.equal(e.tick().u, 1);
+  const ack = e.window.__pakeBadgeKey();
+  anchor.isConnected = false;
+  e.counts[button] = null;
+  e.counts[indicator] = [];
+  assert.equal(e.tick(ack).u, 0);
+});
+
+test('turning on a dormant view drains old notification entries without replaying them', () => {
+  const e = environment();
+  e.window.__pakeNotifQueue = [
+    { title: 'old', queuedAt: 9 }, { title: 'new', queuedAt: 10 },
+  ];
+  assert.deepEqual(e.tick(null, false, true, 2000, 10).n, [{ title: 'new', body: '' }]);
+  assert.deepEqual(e.tick(e.window.__pakeBadgeKey(), false, true, 2000, 10), {});
+  assert.equal(e.tick(e.window.__pakeBadgeKey()), null);
 });

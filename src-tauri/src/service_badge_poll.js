@@ -18,13 +18,13 @@
   }
 
   window.__pakeBadgeKey = () => sample().join(',');
-  window.__pakePollBadges = function (acknowledged, foreground, delivery, interval) {
-    try { window.__pakeRunRecipeLoops?.(foreground, delivery, interval); } catch (_) {}
+  window.__pakePollBadges = function (acknowledged, foreground, delivery, interval, notesSince) {
+    try { window.__pakeRunRecipeLoops?.(foreground, delivery, interval, notesSince); } catch (_) {}
     const counts = sample();
     const changed = acknowledged !== counts.join(',');
     const queue = window.__pakeNotifQueue;
     const hasNotes = Array.isArray(queue) && queue.length > 0;
-    if (!changed && !hasNotes) return null;
+    if (!changed && !hasNotes && notesSince == null) return null;
 
     const output = {};
     if (changed) {
@@ -35,7 +35,9 @@
     }
     if (hasNotes) {
       window.__pakeNotifQueue = [];
-      output.n = queue.slice(0, 8).map(function (value) {
+      output.n = queue.slice(0, 8).filter(value =>
+        notesSince == null || value.queuedAt >= notesSince
+      ).map(function (value) {
         return {
           title: String(value.title || '').slice(0, 160),
           body: String(value.body || '').slice(0, 1024),

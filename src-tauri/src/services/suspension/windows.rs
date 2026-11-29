@@ -49,6 +49,7 @@ struct Driver {
 struct Monitor {
     label: String,
     policy: Box<dyn Fn() -> Option<Duration>>,
+    app: Option<AppHandle>,
     controller: ICoreWebView2Controller,
     core: ICoreWebView2,
     sleep: ICoreWebView2_3,
@@ -178,6 +179,7 @@ pub(in crate::services) fn install(
             url.clone(),
             badge,
             Box::new(policy),
+            Some(native.app_handle().clone()),
         )
         .is_err()
         {
@@ -195,12 +197,14 @@ fn attach(
     url: Url,
     badge: Arc<BadgeView>,
     policy: Box<dyn Fn() -> Option<Duration>>,
+    app: Option<AppHandle>,
 ) -> windows::core::Result<Rc<Monitor>> {
     let core = unsafe { controller.CoreWebView2() }?;
     let monitor = Rc::new(Monitor {
         label,
         origin,
         policy,
+        app,
         sleep: core.cast()?,
         audio: core.cast()?,
         controller,
@@ -332,7 +336,7 @@ pub(in crate::services) fn skip_badge_poll(label: &str) -> bool {
         Phase::Attempt { .. } => true,
         Phase::Suspended => match is_suspended(&view.sleep) {
             Ok(false) => {
-                view.phase.set(Phase::Running);
+                view.set_phase(Phase::Running);
                 view.note_activity();
                 false
             }
@@ -407,6 +411,19 @@ unsafe extern "system" fn on_timer(_: HWND, _: u32, id: usize, _: u32) {
 }
 
 impl Monitor {
+    fn set_phase(&self, phase: Phase) {
+        let previous = self.phase.replace(phase);
+        if (previous == Phase::Running) != (phase == Phase::Running) {
+            if let Some(app) = &self.app {
+                app.state::<AppState>().badges.pause(
+                    &self.label,
+                    &self.badge,
+                    phase != Phase::Running,
+                );
+            }
+        }
+    }
+
     fn schedule(&self, at: Instant) {
         DRIVER.with_borrow_mut(|driver| {
             if !driver
@@ -438,7 +455,7 @@ impl Monitor {
         }
         if matches!(self.phase.get(), Phase::Attempt { .. }) {
             self.block();
-            self.phase.set(Phase::Running);
+            self.set_phase(Phase::Running);
             return;
         }
         self.update_policy();
@@ -462,7 +479,7 @@ impl Monitor {
             if is_suspended(&self.sleep).unwrap_or(false) {
                 return;
             }
-            self.phase.set(Phase::Running);
+            self.set_phase(Phase::Running);
             self.activity.borrow_mut().last_active = Instant::now();
         }
         let deadline = self.activity.borrow().last_active + idle;
@@ -478,7 +495,7 @@ impl Monitor {
             self.block();
             return;
         }
-        self.phase.set(Phase::Attempt { cancelled: false });
+        self.set_phase(Phase::Attempt { cancelled: false });
         self.schedule(Instant::now() + SUSPEND_TIMEOUT);
         let weak = Rc::downgrade(self);
         let handler = TrySuspendCompletedHandler::create(Box::new(move |status, accepted| {
@@ -496,10 +513,10 @@ impl Monitor {
                     && view.safe_now()
                     && is_suspended(&view.sleep).unwrap_or(false);
                 if accepted {
-                    view.phase.set(Phase::Suspended);
+                    view.set_phase(Phase::Suspended);
                 } else {
                     view.wake();
-                    view.phase.set(Phase::Running);
+                    view.set_phase(Phase::Running);
                     if failed {
                         view.block();
                     }
@@ -513,7 +530,7 @@ impl Monitor {
         }));
         if unsafe { self.sleep.TrySuspend(&handler) }.is_err() {
             self.block();
-            self.phase.set(Phase::Running);
+            self.set_phase(Phase::Running);
             self.cancel_deadline();
         }
     }
@@ -546,7 +563,7 @@ impl Monitor {
     fn wake(&self) {
         let phase = self.phase.get();
         if matches!(phase, Phase::Attempt { .. }) {
-            self.phase.set(Phase::Attempt { cancelled: true });
+            self.set_phase(Phase::Attempt { cancelled: true });
         }
         if phase != Phase::Running || is_suspended(&self.sleep).unwrap_or(true) {
             match unsafe { self.sleep.Resume() } {
@@ -554,13 +571,13 @@ impl Monitor {
                     if phase == Phase::Suspended
                         && is_suspended(&self.sleep).is_ok_and(|value| !value)
                     {
-                        self.phase.set(Phase::Running);
+                        self.set_phase(Phase::Running);
                     }
                 }
                 Err(error) => {
                     self.activity.borrow_mut().uncertain = true;
                     if phase == Phase::Suspended {
-                        self.phase.set(Phase::Running);
+                        self.set_phase(Phase::Running);
                     }
                     eprintln!("Unable to resume WebView2 explicitly: {error}");
                 }
@@ -1012,6 +1029,7 @@ mod tests {
                 format!("{origin}/{route}").parse().unwrap(),
                 Arc::new(BadgeView::default()),
                 Box::new(move || policy.get().then_some(Duration::from_millis(120))),
+                None,
             )
             .unwrap();
             let load_deadline = Instant::now() + Duration::from_secs(8);

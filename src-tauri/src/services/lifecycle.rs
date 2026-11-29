@@ -151,6 +151,7 @@ pub(super) fn activate_service_webview(
     }
     if activated {
         *state.active.lock().unwrap() = Some(service_id.to_string());
+        state.badges.refresh_view(service_id, None);
         download_toast::restack(app);
         service_menu::restack(app);
     }

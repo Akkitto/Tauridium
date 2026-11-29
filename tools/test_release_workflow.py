@@ -161,7 +161,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
       main,
     )
     self.assertIn(
-      'async fn recipe_webview_js(app: &AppHandle, app_data: &Path, recipe_id: &str) -> Option<String> {',
+      'async fn recipe_webview_js(\n    app: &AppHandle,\n    app_data: &Path,\n    recipe_id: &str,\n) -> Option<(String, bool)> {',
       main,
     )
     self.assertIn(

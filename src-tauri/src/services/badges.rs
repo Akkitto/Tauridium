@@ -23,6 +23,7 @@ const BATCH_DELAY: Duration = Duration::from_millis(50);
 pub(super) struct BadgeView {
     document: Mutex<BadgeDocument>,
     has_recipe: bool,
+    adaptive: bool,
     evaluating: AtomicBool,
 }
 
@@ -47,20 +48,23 @@ impl BadgeDocument {
         foreground: bool,
         delivery: bool,
         interval_ms: u128,
+        notes_since: Option<u128>,
     ) -> String {
         let key = self
             .acknowledged
             .as_ref()
             .filter(|ack| ack.epoch == epoch && ack.indirect == indirect)
             .map_or_else(|| "null".to_owned(), |ack| format!("{:?}", ack.key));
-        format!("window.__pakePollBadges?.({key},{foreground},{delivery},{interval_ms}) ?? null")
+        let since = notes_since.map_or_else(|| "null".to_owned(), |ms| ms.to_string());
+        format!("window.__pakePollBadges?.({key},{foreground},{delivery},{interval_ms},{since}) ?? null")
     }
 }
 
 impl BadgeView {
-    pub(super) fn new(has_recipe: bool) -> Self {
+    pub(super) fn new(has_recipe: bool, adaptive: bool) -> Self {
         Self {
             has_recipe,
+            adaptive,
             ..Self::default()
         }
     }
@@ -83,23 +87,49 @@ impl BadgeView {
         self.evaluating
             .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
             .ok()?;
-        Some(Evaluation(Arc::clone(self)))
+        Some(Evaluation {
+            view: Arc::clone(self),
+            owner: None,
+        })
     }
 }
 
 // The runtime owns this until it calls or drops the callback. Even a rejected
 // evaluation releases the slot; a stalled renderer never accumulates requests.
-struct Evaluation(Arc<BadgeView>);
+struct Evaluation {
+    view: Arc<BadgeView>,
+    owner: Option<(AppHandle, String)>,
+}
 
 impl Evaluation {
     fn view(&self) -> &Arc<BadgeView> {
-        &self.0
+        &self.view
     }
 }
 
 impl Drop for Evaluation {
     fn drop(&mut self) {
-        self.0.evaluating.store(false, Ordering::Relaxed);
+        let Some((app, id)) = &self.owner else {
+            self.view.evaluating.store(false, Ordering::Relaxed);
+            return;
+        };
+        let state = app.state::<AppState>();
+        let mut badges = state.badges.state.lock().unwrap();
+        self.view.evaluating.store(false, Ordering::Relaxed);
+        // When a batch completes, only the first earlier deadline wakes the
+        // worker. A stalled renderer never receives another outstanding poll.
+        if badges.interval.is_some() && !badges.poll_queued {
+            if let Some(due) = badges
+                .views
+                .get(id)
+                .filter(|target| Arc::ptr_eq(&target.badge, &self.view) && target.poll.eligible())
+                .map(|target| target.poll.due)
+                .filter(|due| badges.sleeping_until.is_none_or(|at| *due < at))
+            {
+                badges.sleeping_until = Some(due);
+                state.badges.wakeup.notify_one();
+            }
+        }
     }
 }
 
@@ -109,10 +139,50 @@ struct ShellUpdate {
     counts: HashMap<String, i64>,
 }
 
-#[derive(Clone)]
 struct PollTarget {
     badge: Arc<BadgeView>,
     webview: Webview,
+    poll: PollSchedule,
+}
+
+#[derive(Clone, Copy)]
+struct PollSchedule {
+    due: Instant,
+    quiet: u8,
+    paused: bool,
+    enabled: bool,
+    notes_since: Option<u128>,
+}
+
+impl PollSchedule {
+    fn eligible(&self) -> bool {
+        self.enabled && !self.paused
+    }
+
+    fn reset(&mut self, now: Instant) {
+        self.due = now;
+        self.quiet = 0;
+    }
+
+    fn next_delay(&self, base: Duration) -> Duration {
+        (base
+            * if self.quiet >= 6 {
+                4
+            } else if self.quiet >= 3 {
+                2
+            } else {
+                1
+            })
+        .min(base.max(Duration::from_secs(8)))
+    }
+
+    fn record(&mut self, quiet: bool) {
+        self.quiet = if quiet { (self.quiet + 1).min(6) } else { 0 };
+    }
+}
+
+fn enabled(view: &BadgeView, flags: crate::ServiceFlags) -> bool {
+    view.has_recipe || flags.badge || flags.notif
 }
 
 #[derive(Default)]
@@ -128,6 +198,10 @@ struct BadgeState {
     dock_total: i64,
     publish_at: Option<Instant>,
     interval: Option<Duration>,
+    poll_queued: bool,
+    sleeping_until: Option<Instant>,
+    poll_origin: Option<Instant>,
+    exposed: bool,
     epoch: u64,
 }
 
@@ -170,11 +244,41 @@ impl BadgeState {
                 .is_some_and(|v| Arc::ptr_eq(&v.badge, view))
     }
 
+    fn next_slot(&self, now: Instant, interval: Duration) -> Instant {
+        let elapsed = now.saturating_duration_since(self.poll_origin.unwrap_or(now));
+        // Presets and fine tuning expose whole seconds. Round to their shared
+        // slot so loading services at different times does not scatter wakes.
+        let remainder = (elapsed.as_nanos() % interval.as_nanos()) as u64;
+        now + interval - Duration::from_nanos(remainder)
+    }
+
+    fn poll_at(&self) -> Option<Instant> {
+        if self.interval.is_none() || self.poll_queued {
+            return None;
+        }
+        self.views
+            .values()
+            .filter(|target| {
+                target.poll.eligible() && !target.badge.evaluating.load(Ordering::Relaxed)
+            })
+            .map(|target| target.poll.due)
+            .min()
+    }
+
     fn set_interval(&mut self, interval: Option<Duration>) -> bool {
         if self.interval == interval {
             return false;
         }
+        let previously_running = self.interval.is_some();
         self.interval = interval;
+        let now = Instant::now();
+        self.poll_origin = interval.map(|_| now);
+        for target in self.views.values_mut() {
+            target.poll.reset(now);
+            if previously_running && !target.badge.adaptive {
+                target.poll.due += interval.unwrap_or_default();
+            }
+        }
         self.epoch = self.epoch.wrapping_add(1);
         if interval.is_none() {
             for (id, _) in self.unread.drain() {
@@ -204,21 +308,125 @@ impl Badges {
     }
 
     pub(super) fn register(&self, id: &str, badge: Arc<BadgeView>, webview: Webview) {
-        self.state
+        let app = webview.app_handle().state::<AppState>();
+        let mut state = self.state.lock().unwrap();
+        let flags = app
+            .flags
             .lock()
             .unwrap()
-            .views
-            .insert(id.to_owned(), PollTarget { badge, webview });
+            .get(id)
+            .copied()
+            .unwrap_or_default();
+        let now = Instant::now();
+        let due = state
+            .interval
+            .map_or(now, |interval| state.next_slot(now, interval));
+        let poll = PollSchedule {
+            due,
+            quiet: 0,
+            paused: false,
+            enabled: enabled(&badge, flags),
+            notes_since: None,
+        };
+        state.views.insert(
+            id.to_owned(),
+            PollTarget {
+                badge,
+                webview,
+                poll,
+            },
+        );
+        self.wakeup.notify_one();
+    }
+
+    pub(super) fn refresh_view(&self, id: &str, expected: Option<&Arc<BadgeView>>) {
+        let mut state = self.state.lock().unwrap();
+        let Some(interval) = state.interval else {
+            return;
+        };
+        let due = state.next_slot(Instant::now(), interval);
+        if let Some(target) = state.views.get_mut(id).filter(|target| {
+            target.badge.adaptive && expected.is_none_or(|view| Arc::ptr_eq(view, &target.badge))
+        }) {
+            // Restore prompt sampling after navigation/activation. Align it
+            // to the same slots even when a page navigates repeatedly.
+            target.poll.quiet = 0;
+            if target.poll.due > due {
+                target.poll.due = due;
+                self.wakeup.notify_one();
+            }
+        }
+    }
+
+    pub(super) fn update_flags(&self, app: &AppState, id: &str) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(target) = state.views.get_mut(id) {
+            let flags = app
+                .flags
+                .lock()
+                .unwrap()
+                .get(id)
+                .copied()
+                .unwrap_or_default();
+            let enabled = enabled(&target.badge, flags);
+            if enabled && !target.poll.enabled {
+                target.poll.notes_since = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .map(|elapsed| elapsed.as_millis());
+            }
+            target.poll.enabled = enabled;
+            if target.badge.adaptive {
+                target.poll.reset(Instant::now());
+                self.wakeup.notify_one();
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    pub(super) fn pause(&self, label: &str, badge: &Arc<BadgeView>, paused: bool) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(target) = label
+            .strip_prefix("svc-")
+            .and_then(|id| state.views.get_mut(id))
+            .filter(|target| Arc::ptr_eq(badge, &target.badge) && target.poll.paused != paused)
+        {
+            target.poll.paused = paused;
+            target.poll.reset(Instant::now());
+            self.wakeup.notify_one();
+        }
+    }
+
+    fn set_exposed(&self, exposed: bool) {
+        let mut state = self.state.lock().unwrap();
+        if state.exposed != exposed {
+            state.exposed = exposed;
+            if exposed {
+                let now = Instant::now();
+                for target in state
+                    .views
+                    .values_mut()
+                    .filter(|target| target.poll.quiet >= 3)
+                {
+                    target.poll.reset(now);
+                }
+                self.wakeup.notify_one();
+            }
+        }
     }
 
     pub(super) fn remove(&self, ids: impl IntoIterator<Item = impl AsRef<str>>) {
         let mut state = self.state.lock().unwrap();
+        let mut removed = false;
         for id in ids {
             let id = id.as_ref();
-            state.views.remove(id);
+            removed |= state.views.remove(id).is_some();
             if state.set_count(id, 0) {
                 self.schedule(&mut state);
             }
+        }
+        if removed {
+            self.wakeup.notify_one();
         }
     }
 
@@ -241,7 +449,7 @@ impl Badges {
         }
     }
 
-    fn next_work(&self, last_poll: Instant) -> Work {
+    fn next_work(&self) -> Work {
         let mut state = self.state.lock().unwrap();
         loop {
             let now = Instant::now();
@@ -249,11 +457,13 @@ impl Badges {
                 state.publish_at = None;
                 return Work::Publish;
             }
-            let poll_at = state.interval.map(|interval| last_poll + interval);
+            let poll_at = state.poll_at();
             if poll_at.is_some_and(|at| at <= now) {
-                return Work::Poll(state.epoch);
+                state.poll_queued = true;
+                return Work::Poll;
             }
-            state = match state.publish_at.into_iter().chain(poll_at).min() {
+            state.sleeping_until = state.publish_at.into_iter().chain(poll_at).min();
+            state = match state.sleeping_until {
                 Some(at) => self.wakeup.wait_timeout(state, at - now).unwrap().0,
                 None => self.wakeup.wait(state).unwrap(),
             };
@@ -262,7 +472,7 @@ impl Badges {
 }
 
 enum Work {
-    Poll(u64),
+    Poll,
     Publish,
 }
 
@@ -282,6 +492,9 @@ pub(crate) fn publish_badges(app: &AppHandle) {
     let Some(window) = app.get_window("main") else {
         return;
     };
+
+    let exposed = window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true);
+    state.badges.set_exposed(exposed);
 
     #[cfg(not(windows))]
     {
@@ -307,10 +520,7 @@ pub(crate) fn publish_badges(app: &AppHandle) {
         }
     }
 
-    if !state.badges.state.lock().unwrap().shell_pending()
-        || !window.is_visible().unwrap_or(false)
-        || window.is_minimized().unwrap_or(false)
-    {
+    if !state.badges.state.lock().unwrap().shell_pending() || !exposed {
         return;
     }
     let update = state.badges.state.lock().unwrap().shell_update();
@@ -327,14 +537,10 @@ pub(crate) fn start_badge_poller(app: AppHandle) {
     ));
     std::thread::spawn(move || {
         let state = app.state::<AppState>();
-        let mut last_poll = Instant::now();
         loop {
             let app2 = app.clone();
-            let result = match state.badges.next_work(last_poll) {
-                Work::Poll(epoch) => {
-                    last_poll = Instant::now();
-                    app.run_on_main_thread(move || poll_views(&app2, epoch))
-                }
+            let result = match state.badges.next_work() {
+                Work::Poll => app.run_on_main_thread(move || poll_views(&app2)),
                 Work::Publish => app.run_on_main_thread(move || publish_badges(&app2)),
             };
             if let Err(error) = result {
@@ -375,63 +581,120 @@ pub(crate) fn stop_recipe_observers(app: &AppHandle) {
     }
 }
 
-fn poll_views(app: &AppHandle, epoch: u64) {
+struct PollRequest {
+    evaluation: Evaluation,
+    webview: Webview,
+    epoch: u64,
+    generation: u64,
+    script: String,
+    adaptive: bool,
+    due: Instant,
+    interval: Duration,
+    notes_since: Option<u128>,
+}
+
+fn poll_views(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let (views, interval) = {
-        let badges = state.badges.state.lock().unwrap();
-        if badges.epoch != epoch {
-            return;
-        }
-        let Some(interval) = badges.interval else {
-            return;
-        };
-        (badges.views.clone(), interval)
-    };
     let exposed = app.get_window("main").is_some_and(|window| {
         window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true)
     });
+    state.badges.set_exposed(exposed);
     let selected = state.active.lock().unwrap().clone();
-    for (
-        id,
-        PollTarget {
-            badge: view,
-            webview,
-        },
-    ) in views
-    {
-        #[cfg(windows)]
-        if super::suspension::windows::skip_badge_poll(webview.label()) {
-            continue;
-        }
-        let Some(evaluation) = view.reserve() else {
-            continue;
-        };
-        let flags = state
-            .flags
-            .lock()
-            .unwrap()
-            .get(&id)
-            .copied()
-            .unwrap_or_default();
-        let foreground = exposed && selected.as_deref() == Some(id.as_str());
-        let (document, script) = {
-            let current = view.document.lock().unwrap();
-            (
-                current.generation,
-                current.poll_script(
+    let work = {
+        let mut badges = state.badges.state.lock().unwrap();
+        let epoch = badges.epoch;
+        let mut work = Vec::new();
+        if let Some(interval) = badges.interval {
+            let flags = state.flags.lock().unwrap();
+            let now = Instant::now();
+            let next_slot = badges.next_slot(now, interval);
+            for (id, target) in &mut badges.views {
+                if !target.poll.eligible() || target.poll.due > now {
+                    continue;
+                }
+                let Some(mut evaluation) = target.badge.reserve() else {
+                    continue;
+                };
+                evaluation.owner = Some((app.clone(), id.clone()));
+                let flags = flags.get(id).copied().unwrap_or_default();
+                let adaptive = target.badge.adaptive && !flags.notif && !exposed;
+                if !adaptive {
+                    target.poll.quiet = 0;
+                }
+                let due = next_slot;
+                target.poll.due = due;
+                let foreground = exposed && selected.as_deref() == Some(id);
+                let current = target.badge.document.lock().unwrap();
+                let script = current.poll_script(
                     epoch,
                     flags.indirect_badge,
                     foreground,
                     flags.badge || (flags.notif && !flags.muted),
                     interval.as_millis(),
-                ),
-            )
-        };
-        let app = app.clone();
+                    target.poll.notes_since,
+                );
+                work.push(PollRequest {
+                    evaluation,
+                    webview: target.webview.clone(),
+                    generation: current.generation,
+                    script,
+                    adaptive,
+                    due,
+                    interval,
+                    epoch,
+                    notes_since: target.poll.notes_since,
+                });
+            }
+        }
+        badges.poll_queued = false;
+        state.badges.wakeup.notify_one();
+        work
+    };
+
+    for PollRequest {
+        evaluation,
+        webview,
+        generation,
+        script,
+        adaptive,
+        due,
+        interval,
+        epoch,
+        notes_since,
+    } in work
+    {
+        // Recheck actual controller state at the evaluation boundary.
+        #[cfg(windows)]
+        if super::suspension::windows::skip_badge_poll(webview.label()) {
+            continue;
+        }
         if let Err(error) = webview.eval_with_callback(script, move |res| {
-            apply_poll(&app, &id, evaluation.view(), epoch, document, &res);
+            let (app, id) = evaluation.owner.as_ref().unwrap();
+            apply_poll(
+                app,
+                id,
+                evaluation.view(),
+                epoch,
+                generation,
+                notes_since,
+                &res,
+            );
+            if adaptive {
+                let state = app.state::<AppState>();
+                let mut badges = state.badges.state.lock().unwrap();
+                if badges.current(id, evaluation.view(), epoch)
+                    && evaluation.view.document.lock().unwrap().generation == generation
+                    && !badges.exposed
+                {
+                    let poll = &mut badges.views.get_mut(id).unwrap().poll;
+                    if poll.due == due {
+                        poll.record(res == "null");
+                        poll.due = due - interval + poll.next_delay(interval);
+                    }
+                }
+            }
             #[cfg(windows)]
-            super::suspension::windows::badge_poll_finished(&id, evaluation.view());
+            super::suspension::windows::badge_poll_finished(id, evaluation.view());
         }) {
             eprintln!("Unable to evaluate a service's badge state: {error}");
         }
@@ -444,6 +707,7 @@ fn apply_poll(
     view: &Arc<BadgeView>,
     epoch: u64,
     document: u64,
+    notes_since: Option<u128>,
     res: &str,
 ) {
     if res.len() > 64 * 1024 || res == "null" {
@@ -463,6 +727,10 @@ fn apply_poll(
     let mut source = view.document.lock().unwrap();
     if source.generation != document {
         return;
+    }
+    let poll = &mut badges.views.get_mut(id).unwrap().poll;
+    if poll.notes_since == notes_since {
+        poll.notes_since = None;
     }
     let flags = state
         .flags
@@ -544,6 +812,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn no_periodic_deadline_without_eligible_views() {
+        let mut state = BadgeState::default();
+        state.set_interval(Some(Duration::from_secs(2)));
+        assert_eq!(state.poll_at(), None);
+        let origin = state.poll_origin.unwrap();
+        let interval = Duration::from_secs(2);
+        assert_eq!(
+            state.next_slot(origin + Duration::from_millis(1300), interval),
+            origin + interval
+        );
+        state.publish_at = Some(Instant::now());
+        assert_eq!(state.poll_at(), None);
+    }
+
+    #[test]
+    fn quiet_backoff_is_bounded_and_resets_on_activity() {
+        let now = Instant::now();
+        let mut schedule = PollSchedule {
+            due: now,
+            quiet: 0,
+            paused: false,
+            enabled: true,
+            notes_since: None,
+        };
+        let feature = Duration::from_secs(2);
+        let balanced = Duration::from_secs(4);
+        for _ in 0..3 {
+            schedule.record(true);
+        }
+        assert_eq!(schedule.next_delay(feature), feature * 2);
+        assert_eq!(schedule.next_delay(balanced), balanced * 2);
+        for _ in 0..6 {
+            schedule.record(true);
+        }
+        assert_eq!(schedule.next_delay(feature), feature * 4);
+        assert_eq!(schedule.next_delay(balanced), balanced * 2);
+        schedule.record(false);
+        assert_eq!(schedule.next_delay(feature), feature);
+        schedule.paused = true;
+        assert!(!schedule.eligible());
+        schedule.paused = false;
+        schedule.enabled = false;
+        assert!(!schedule.eligible());
+        schedule.reset(now + feature);
+        assert_eq!(schedule.due, now + feature);
+    }
+
+    #[test]
     fn sends_only_changes_and_coalesces_counts_from_multiple_services() {
         let mut state = BadgeState::default();
         assert!(!state.set_count("quiet", 0));
@@ -623,13 +939,13 @@ mod tests {
             key: "7,3,4,".into(),
         });
         assert!(document
-            .poll_script(10, false, true, true, 2000)
+            .poll_script(10, false, true, true, 2000, None)
             .contains("\"7,3,4,\""));
         assert!(document
-            .poll_script(10, true, true, true, 2000)
+            .poll_script(10, true, true, true, 2000, None)
             .contains("(null,"));
         assert!(document
-            .poll_script(11, false, true, true, 2000)
+            .poll_script(11, false, true, true, 2000, None)
             .contains("(null,"));
         drop(document);
         view.navigate(&"https://fixture.test".parse().unwrap());

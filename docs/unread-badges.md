@@ -46,13 +46,20 @@ if (typeof Ferdium.watchBadge === "function") {
 ```
 
 Tauridium coalesces changes within the selected element until the next host
-round. A periodic check catches changes outside the observer, up to four host
-rounds apart and within 30 seconds when the host cadence permits it. If the
-scope is missing or unavailable, Tauridium uses every host round while the service
-is selected and visible or badge or notification delivery is enabled. For a
-background service with both delivery paths disabled, the interval grows after
-unchanged samples. The effective Performance settings still govern polling.
-When the callback cannot tolerate skipped checks, use `Ferdium.loop`.
+round. A recipe can also return up to four narrow elements from its target
+function. The observer disconnects after the first relevant delivery and
+reconnects on the next check. A periodic compatibility check covers changes
+outside those elements or replacement scopes. When the callback cannot tolerate
+skipped checks, use `Ferdium.loop`.
+
+Feature and Balanced use one native deadline scheduler and share polling slots
+between views. It parks when no view has a deadline. Services with popups enabled
+and arbitrary recipe loops keep their configured cadence. A hidden window can
+back off quiet, badge-only views with popups turned off from 2 or 4 seconds to
+at most 8 seconds with the default presets. Navigation, activation and return to
+the foreground restore prompt checks. A service without a recipe or enabled
+badge/popups has no periodic work. Performance mode disables all periodic badge
+checks.
 
 ## Telegram and Discord
 
@@ -69,8 +76,10 @@ until Discord reports that activity read. GitHub continues using its pinned reci
 with a small reviewed adapter for its header indicator: use it as a direct unread
 fallback when no numeric notification count is available, without double-counting
 it alongside a numeric count. This preserves the default GitHub badge on other
-pages even when indirect/group badges are off. Raw pinned cache files and personal
-GitHub recipes are not rewritten.
+pages even when indirect/group badges are off. The audited byte-identical
+GitHub and Discord recipes use scoped observation for their badge-only
+callbacks. Telegram and modified or personal recipes use their original
+callbacks. Cache files keep the upstream recipe bytes.
 
 ## Verification and limits
 

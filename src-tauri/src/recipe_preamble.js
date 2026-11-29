@@ -30,9 +30,12 @@
     function observe(watch) {
       if (!watch.target || typeof MutationObserver !== 'function') return;
       try {
-        const element = watch.target();
-        if (element?.nodeType !== 1 || element.ownerDocument !== document ||
-            !element.isConnected || [document.body, document.documentElement, document.head].includes(element)) {
+        const target = watch.target();
+        if (Array.isArray(target) && target.length > 4) return;
+        const elements = (Array.isArray(target) ? target : [target]).filter(Boolean);
+        if (!elements.length || elements.some(element =>
+          element.nodeType !== 1 || element.ownerDocument !== document ||
+          !element.isConnected || [document.body, document.documentElement, document.head].includes(element))) {
           return;
         }
         const observer = new MutationObserver(() => {
@@ -42,20 +45,22 @@
         });
         const options = { childList: true, characterData: true, subtree: true };
         if (watch.attributes.length) options.attributeFilter = watch.attributes;
-        observer.observe(element, options);
-        watch.node = element;
         watch.observer = observer;
-      } catch (_) {}
+        for (const element of elements) observer.observe(element, options);
+        watch.nodes = elements;
+      } catch (_) {
+        disconnect(watch);
+      }
     }
 
     function runWatch(watch, refreshed, promptDelivery, maxRounds) {
       if (watch.observer?.takeRecords().length) watch.dirty = true;
-      const lostTarget = watch.node && !watch.node.isConnected;
+      const lostTarget = watch.nodes.some(node => !node.isConnected);
       if (!watch.dirty && !refreshed && !lostTarget &&
           !(promptDelivery && !watch.observer) && --watch.remaining > 0) return;
 
       disconnect(watch);
-      watch.node = null;
+      watch.nodes = [];
       watch.dirty = false;
       // Observe before running so synchronous DOM writes are also accounted for.
       observe(watch);
@@ -99,7 +104,7 @@
           registered: true, callback, target: typeof target === 'function' ? target : null,
           attributes: Array.isArray(attributes)
             ? attributes.slice(0, 16).filter(name => typeof name === 'string' && name.length <= 64) : [],
-          observer: null, node: null, dirty: true, quiet: 0, remaining: 1,
+          observer: null, nodes: [], dirty: true, quiet: 0, remaining: 1,
         };
         watches.push(watch);
         run(callback);

@@ -159,12 +159,16 @@ const RECIPE_SUFFIX: &str = r#"
 })();"#;
 
 // Retrieve and cache a recipe's webview.js; return None if it has none.
-async fn recipe_webview_js(app: &AppHandle, app_data: &Path, recipe_id: &str) -> Option<String> {
+async fn recipe_webview_js(
+    app: &AppHandle,
+    app_data: &Path,
+    recipe_id: &str,
+) -> Option<(String, bool)> {
     if validate_recipe_id(recipe_id).is_err() {
         return None;
     }
     if let Some(local) = recipes::local_webview_js(app, recipe_id) {
-        return Some(local);
+        return Some((local, false));
     }
     if recipes::local_recipe_config(app, recipe_id)
         .ok()
@@ -233,7 +237,8 @@ const IPC_SHIM_JS: &str = r#"(function(){
         if (window.__pakeNotifQueue.length >= 8) window.__pakeNotifQueue.shift();
         window.__pakeNotifQueue.push({
           title: String(title == null ? '' : title).slice(0, 160),
-          body: String(options.body == null ? '' : options.body).slice(0, 1024)
+          body: String(options.body == null ? '' : options.body).slice(0, 1024),
+          queuedAt: Date.now()
         });
       } catch(e){}
       this.title = title; this.body = options.body;
@@ -388,7 +393,7 @@ pub(super) async fn create_service_webview(
     let runtime = if recipe_runtime_allowed(&cfg, team, &url) {
         recipe_webview_js(win.app_handle(), app_data, recipe_id)
             .await
-            .map(|js| format!("{RECIPE_PREAMBLE}{js}{RECIPE_SUFFIX}"))
+            .map(|(js, scoped)| (format!("{RECIPE_PREAMBLE}{js}{RECIPE_SUFFIX}"), scoped))
     } else {
         None
     };
@@ -532,7 +537,10 @@ pub(super) async fn create_service_webview(
     }
     // Ignore page events from a webview invalidated while it was being created.
     let sid_evt = service_id.to_string();
-    let badge_view = Arc::new(BadgeView::new(runtime.is_some()));
+    let badge_view = Arc::new(BadgeView::new(
+        runtime.is_some(),
+        runtime.as_ref().is_none_or(|(_, scoped)| *scoped),
+    ));
     let page_badges = Arc::clone(&badge_view);
     let page_creation = creation.clone();
     #[cfg(windows)]
@@ -552,6 +560,10 @@ pub(super) async fn create_service_webview(
             }
             PageLoadEvent::Finished => "ready",
         };
+        wv.app_handle()
+            .state::<AppState>()
+            .badges
+            .refresh_view(&sid_evt, Some(&page_badges));
         let _ = wv.app_handle().emit(
             "svc-status",
             serde_json::json!({ "id": sid_evt.as_str(), "status": status }),
@@ -647,7 +659,7 @@ pub(super) async fn create_service_webview(
     if is_google_host(&host) && !is_google_auth_host(&host) {
         builder = builder.initialization_script(GOOGLE_AUTH_COMPAT_JS);
     }
-    if let Some(rt) = runtime {
+    if let Some((rt, _)) = runtime {
         builder =
             builder.initialization_script(ipc_security::bind_recipe_script(&rt, &recipe_origin));
     }

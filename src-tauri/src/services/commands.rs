@@ -49,16 +49,20 @@ pub(crate) fn set_service_flags(
         .lock()
         .unwrap()
         .insert(service_id.clone(), flags);
-    #[cfg(windows)]
+    let previous = previous.unwrap_or_default();
+    if previous.badge != flags.badge
+        || previous.notif != flags.notif
+        || previous.indirect_badge != flags.indirect_badge
+        || previous.muted != flags.muted
     {
-        let _ = previous;
-        super::suspension::windows::refresh(&app);
+        state.badges.update_flags(&state, &service_id);
     }
+    #[cfg(windows)]
+    super::suspension::windows::refresh(&app);
     #[cfg(not(windows))]
     let _ = (app, hibernation);
     #[cfg(not(windows))]
     {
-        let previous = previous.unwrap_or_default();
         if (previous.badge && !previous.muted) != (flags.badge && !flags.muted) {
             state.badges.dock_flags_changed(&service_id);
         }
