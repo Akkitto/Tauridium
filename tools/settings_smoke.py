@@ -283,7 +283,7 @@ def main() -> int:
             assert saved("downloadToasts", False), "Search must not enable a prerequisite setting"
             search_setting("restore backup", "Manual backup", "action")
             search_setting("theme", "Theme", "appearance")
-            search_setting("Advanced", "Service context menu", "tab-start")
+            search_setting("Advanced", "Performance mode", "tab-start")
             assert json.loads((data / "app_settings.json").read_text(encoding="utf-8")) == before_search, "Search or navigation changed persisted settings"
             enter_search_query("zzznosuchsettingzzz")
             search_capture("no-results", lambda text: "No settings match" in text, "no-results feedback")
@@ -300,15 +300,22 @@ def main() -> int:
             click(word(rows, "General"))
             text, rows, _ = capture(window, f"{name}-search-return-general")
             assert "Startup" in text, "Search trapped normal tab navigation"
-            advanced = word(rows, "Advanced")
-            click(advanced)
+            click(word(rows, "Advanced"))
             text, rows, _ = capture(window, f"{name}-advanced")
-            assert "Service context menu" in text, f"Advanced layout obscures its content: {text}"
+            assert "Performance mode" in text, f"Advanced layout obscures its first section: {text}"
+            for step in range(8):
+              if "Service context menu" in text:
+                break
+              xdo("mousemove", "--sync", width - 25, height // 2)
+              xdo("click", "--repeat", 2, "--delay", 30, 5)
+              time.sleep(0.2)
+              text, rows, _ = capture(window, f"{name}-advanced-context-menu-{step}")
+            assert "Service context menu" in text, "Service context menu settings are not reachable by scrolling"
             general = word(rows, "General")
             click(general)
-            text, _, _ = capture(window, f"{name}-return-general")
+            text, rows, _ = capture(window, f"{name}-return-general")
             assert "Startup" in text, f"Advanced intercepted General navigation: {text}"
-            click(advanced)
+            click(word(rows, "Advanced"))
             for step in range(16):
               text, rows, _ = capture(window, f"{name}-downloads-{step}")
               if "Show download completion toasts" in text:
@@ -396,7 +403,7 @@ def main() -> int:
             assert "Startup" in text, "Settings could not reopen after Advanced"
             click(word(rows, "Advanced"))
             text, _, _ = capture(window, f"{name}-advanced-again")
-            assert "Service context menu" in text, text
+            assert "Performance mode" in text, text
             reports.append({"theme": theme, "size": [width, height], "navigation": True,
                             "closeAndReopen": True, "downloadControlsPersisted": True,
                             "settingsSearch": True, "searchPreservesPreferences": True, "supportClipboardRoundTrip": True, "supportPreviewFallback": True})
