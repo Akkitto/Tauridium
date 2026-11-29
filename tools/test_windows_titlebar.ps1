@@ -779,7 +779,7 @@ function Test-Service-Menus {
       } while ([DateTime]::UtcNow -lt $CancelledDeadline)
       Check $true "$Mode clicking the native service cancels a cold menu opening"
       Open-Service-Menu
-      foreach ($Name in @('Settings','Reload','Zoom in (110%)','Zoom out (90%)','Reset zoom (100%)','Duplicate','Disable')) {
+      foreach ($Name in @('Settings','Reload','Zoom in (110%)','Zoom out (90%)','Duplicate','Disable')) {
         Wait-For { $null -ne (Visible-Service-Item $Name) } "visible styled row $Name"
       }
       $Zoom=(Visible-Service-Item 'Zoom in (110%)').Current.BoundingRectangle
@@ -802,6 +802,12 @@ function Test-Service-Menus {
       $Map=(Read-Settings).serviceZoomLevels
       Check (-not $Map.PSObject.Properties['menu-alpha']) "$Mode menu action does not change the active service"
       Open-Service-Menu
+      # Check Reset at the non-default zoom where Windows UI Automation
+      # should expose it as an actionable item.
+      Wait-For {
+        $Reset=Visible-Service-Item 'Reset zoom (100%)'
+        $Reset -and $Reset.Current.IsEnabled
+      } 'visible enabled reset zoom action'
       $Outer=New-Object ChromeNative+Rect; [ChromeNative]::GetWindowRect($script:Window,[ref]$Outer) | Out-Null
       [ChromeNative]::ClickPoint($script:Window,($Outer.Right-90),($Outer.Bottom-150),$false)
       Wait-For { $null -eq (Visible-Service-Item 'Duplicate') } 'click-away into native service'
