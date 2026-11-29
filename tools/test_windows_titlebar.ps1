@@ -499,7 +499,21 @@ function Open-Advanced {
     $Control=Find-Control 'Collapse sidebar' ([Windows.Automation.ControlType]::Button)
     $Control -and $Control.Current.HasKeyboardFocus
   } 'main shell keyboard focus'
-  [ChromeNative]::SettingsShortcut($script:Window)
+  # Verify the real shortcut's result. Retry a missed chord after restore
+  # once, while Settings is still closed.
+  $Shortcut=@{ Attempts=0; SentAt=[DateTime]::MinValue }
+  Wait-For {
+    $Search=Find-Control 'Search settings'
+    if ($Search -and -not $Search.Current.IsOffscreen) { return $true }
+    if ($Shortcut.Attempts -ge 2 -or ([DateTime]::UtcNow-$Shortcut.SentAt).TotalSeconds -lt 4) { return $false }
+    $Control=Find-Control 'Collapse sidebar' ([Windows.Automation.ControlType]::Button)
+    if ($Control -and $Control.Current.HasKeyboardFocus -and [ChromeNative]::GetForegroundWindow() -eq $script:Window) {
+      [ChromeNative]::SettingsShortcut($script:Window)
+      $Shortcut.Attempts++
+      $Shortcut.SentAt=[DateTime]::UtcNow
+    }
+    return $false
+  } 'Settings opens with the native keyboard shortcut'
   Invoke-Control 'Advanced'
   Wait-For { $null -ne (Find-Control 'Unified title bar' ([Windows.Automation.ControlType]::CheckBox)) } 'title-bar setting'
 }
