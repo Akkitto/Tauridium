@@ -40,6 +40,9 @@ rustPlatform.buildRustPackage (finalAttrs: {
       ../../tsconfig.json
       ../../tools/check_deepmerge.mjs
       ../../tools/check_picomatch.mjs
+      # The package's Rust tests verify the audited upstream recipe bytes.
+      ../../tools/fixtures/badges/github.js
+      ../../tools/fixtures/badges/discord.js
       ../../src
       ../../vendor
       ../../data
