@@ -139,7 +139,7 @@
                     </div>
                     <SettingsToggle
                       label={"Fetch preferred website icons automatically"}
-                      description={"Fetch and cache icons for services that use a website icon."}
+                      description={"Discover missing website icons. Saved icons are always available in every mode."}
                       settingKey={"fetchMissingServiceIcons"}
                       checked={appSettings.performanceMode !== "performance" && appSettings.fetchMissingServiceIcons}
                       onsave={saveAppSetting}

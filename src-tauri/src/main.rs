@@ -1157,27 +1157,37 @@ async fn get_service_icon(
     if request.service_id.trim().is_empty() {
         return Err("Service icon request is missing a service id".into());
     }
-    let app_data = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| error.to_string())?;
-    let cfg = recipe_config(&app, &app_data, &request.recipe_id).await?;
-    let templates =
-        service_custom_url_template_values(&state.settings.lock().unwrap(), &request.service_id);
-    let page_url = resolve_url(
-        &cfg,
-        request.custom_url.as_deref(),
-        request.team.as_deref(),
-        &templates,
-    )?;
     let should_fetch = request.prefer_website_icon;
+    let allow_network = force
+        || app_settings::performance::PerformanceMode::allows_icon_discovery(
+            &state.settings.lock().unwrap(),
+        );
+    let path = icons::cache_path(&app, &request.service_id)?;
+    // A disk hit or a cache-only miss must never load recipe metadata.
+    let resolve_page_url = async {
+        let app_data = app
+            .path()
+            .app_data_dir()
+            .map_err(|error| error.to_string())?;
+        let cfg = recipe_config(&app, &app_data, &request.recipe_id).await?;
+        let templates = service_custom_url_template_values(
+            &state.settings.lock().unwrap(),
+            &request.service_id,
+        );
+        resolve_url(
+            &cfg,
+            request.custom_url.as_deref(),
+            request.team.as_deref(),
+            &templates,
+        )
+    };
     let result = icons::cached_or_fetch(
-        &app,
+        &path,
         &HTTP,
-        &request.service_id,
-        &page_url,
+        resolve_page_url,
         force,
         should_fetch,
+        allow_network,
     )
     .await;
     match &result {

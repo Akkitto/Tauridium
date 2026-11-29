@@ -20,10 +20,13 @@ class Patch0410Tests(unittest.TestCase):
     hydrate = self.app.split("function hydrateServiceIcons", 1)[1].split("function markIconFailed", 1)[0]
     failed = self.app.split("function markIconFailed", 1)[1].split("function openContextServiceSettings", 1)[0]
     bulk = self.app.split("async function refetchAllServiceIcons", 1)[1].split("async function handleDelete", 1)[0]
-    self.assertIn('appSettings.performanceMode === "performance" || !appSettings.fetchMissingServiceIcons', hydrate)
-    self.assertIn('appSettings.performanceMode !== "performance" && appSettings.fetchMissingServiceIcons', failed)
+    load = self.app.split("async function loadServiceIcon", 1)[1].split("function hydrateServiceIcons", 1)[0]
+    self.assertIn('appSettings.performanceMode === "performance" || !appSettings.fetchMissingServiceIcons', load)
+    self.assertIn('cacheOnly ? `${iconKey}:cache` : iconKey', load)
+    self.assertNotIn("appSettings.", hydrate)
     self.assertIn("service.useFavicon === true", hydrate)
-    self.assertIn("appSettings.fetchMissingServiceIcons && service.useFavicon === true", failed)
+    self.assertIn("service.useFavicon === true", failed)
+    self.assertIn("PerformanceMode::allows_icon_discovery", self.main)
     self.assertIn("const preferred = services.filter((service) => service.useFavicon === true);", bulk)
     self.assertIn("for (const service of preferred)", bulk)
     self.assertNotIn("for (const service of services)", bulk)

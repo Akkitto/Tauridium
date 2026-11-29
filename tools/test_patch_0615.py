@@ -31,12 +31,14 @@ class Patch0615Tests(unittest.TestCase):
     self.assertIn("keeps the updater failure visible even if audit persistence also fails", UPDATER_TEST)
 
   def test_cached_service_icons_return_before_network_discovery(self) -> None:
-    cache_read = ICONS.index("let previous = read_cache(&path);")
-    cached_return = ICONS.index("return Ok(ServiceIconLoad::Cached(cached));")
-    network_parse = ICONS.index("let parsed = Url::parse(page_url)", cache_read)
+    cache_read = ICONS.index("let previous = read_cache(path);")
+    cached_return = ICONS.index("return Ok(ServiceIconLoad::Cached(previous.flatten()));")
+    resolve = ICONS.index("let page_url = resolve_page_url.await?;", cached_return)
+    network_parse = ICONS.index("let parsed = Url::parse(&page_url)", resolve)
     network_discovery = ICONS.index("match discover_icon(client, &parsed).await", network_parse)
     self.assertLess(cache_read, cached_return)
-    self.assertLess(cached_return, network_parse)
+    self.assertLess(cached_return, resolve)
+    self.assertLess(resolve, network_parse)
     self.assertLess(network_parse, network_discovery)
     self.assertIn("Ok(ServiceIconLoad::Fetched(icon))", ICONS)
 

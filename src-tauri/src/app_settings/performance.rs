@@ -52,6 +52,14 @@ impl PerformanceMode {
         (seconds > 0).then(|| Duration::from_secs(seconds.clamp(2, 60)))
     }
 
+    pub(crate) fn allows_icon_discovery(settings: &Value) -> bool {
+        Self::from_settings(settings) != Self::Performance
+            && settings
+                .get("fetchMissingServiceIcons")
+                .and_then(Value::as_bool)
+                .unwrap_or(true)
+    }
+
     pub(crate) fn apply_preset(self, changes: &mut Map<String, Value>) {
         changes.insert("preloadServices".into(), (self == Self::Feature).into());
         changes.insert(
@@ -69,6 +77,17 @@ impl PerformanceMode {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn icon_discovery_is_independent_of_cached_icon_reads() {
+        assert!(PerformanceMode::allows_icon_discovery(&json!({})));
+        assert!(!PerformanceMode::allows_icon_discovery(&json!({
+            "performanceMode": "feature", "fetchMissingServiceIcons": false
+        })));
+        assert!(!PerformanceMode::allows_icon_discovery(&json!({
+            "performanceMode": "performance", "fetchMissingServiceIcons": true
+        })));
+    }
 
     #[test]
     fn presets_select_the_expected_work_and_performance_enforces_its_polling_limit() {

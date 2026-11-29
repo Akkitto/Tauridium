@@ -103,8 +103,8 @@ class Patch0407Tests(unittest.TestCase):
       'const ICON_CACHE_DIR: &str = "service-icons";',
       'const MISSING_SENTINEL: &str = "missing";',
       'if !should_fetch',
-      'if let Some(cached) = previous',
-      'write_atomic(&path, &format!("{MISSING_SENTINEL}\\n"))',
+      'if !allow_network || (!force && had_cache)',
+      'write_atomic(path, &format!("{MISSING_SENTINEL}\\n"))',
       'pub(crate) fn remove_cached',
       'fs::create_dir_all(&root)',
     ):

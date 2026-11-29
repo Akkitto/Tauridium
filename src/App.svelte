@@ -1058,12 +1058,16 @@
     report = false,
     preferWebsiteIcon = service.useFavicon === true,
   ) {
-    const attemptKey = `${service.id}:${preferWebsiteIcon ? "website" : "default"}`;
-    if (!force && iconFetchAttempted.has(attemptKey)) return;
+    const iconKey = `${service.id}:${preferWebsiteIcon ? "website" : "default"}`;
+    // A cache-only miss must not suppress discovery if the user later enables it.
+    const cacheOnly = !force && (appSettings.performanceMode === "performance" || !appSettings.fetchMissingServiceIcons);
+    const attemptKey = cacheOnly ? `${iconKey}:cache` : iconKey;
+    if (!force && (iconFetchAttempted.has(attemptKey) || (preferWebsiteIcon && ownValue(serviceIcons, service.id)))) return;
     iconFetchAttempted.add(attemptKey);
     try {
       const icon = await getServiceIcon(service, force, preferWebsiteIcon);
       if (icon) {
+        if (!force && ownValue(serviceIcons, service.id)) return;
         serviceIcons = { ...serviceIcons, [service.id]: icon };
         const next = new Set(failedIcons);
         next.delete(service.id);
@@ -1078,7 +1082,6 @@
   }
 
   function hydrateServiceIcons() {
-    if (appSettings.performanceMode === "performance" || !appSettings.fetchMissingServiceIcons) return;
     for (const service of services) {
       if (service.useFavicon === true) void loadServiceIcon(service);
     }
@@ -1086,7 +1089,7 @@
 
   function markIconFailed(service: Service) {
     failedIcons = new Set(failedIcons).add(service.id);
-    if (appSettings.performanceMode !== "performance" && appSettings.fetchMissingServiceIcons && service.useFavicon === true) {
+    if (service.useFavicon === true) {
       void loadServiceIcon(service, false, false, true);
     }
   }
@@ -1798,6 +1801,7 @@
     for (const service of preferred) {
       iconFetchAttempted.delete(`${service.id}:default`);
       iconFetchAttempted.delete(`${service.id}:website`);
+      iconFetchAttempted.delete(`${service.id}:website:cache`);
       try {
         const icon = await getServiceIcon(service, true, true);
         if (icon) {
@@ -2065,7 +2069,7 @@
     await refreshNativeServicesMenu();
     await Promise.all(services.map((service) => setServiceFlags(service).catch(() => {})));
     if (created) {
-      if (created.useFavicon === true && appSettings.fetchMissingServiceIcons) void loadServiceIcon(created);
+      if (created.useFavicon === true) void loadServiceIcon(created);
       selectService(created);
     } else view = "service";
   }

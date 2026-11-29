@@ -1948,7 +1948,7 @@ def main() -> int:
     ('await invoke("record_updater_error", { action, message });', updater_ts),
     ('fn record_updater_error(app: AppHandle, action: String, message: String)', main_rs),
     ('Ok(icons::ServiceIconLoad::Fetched(_)) => audit::best_effort', main_rs),
-    ('return Ok(ServiceIconLoad::Cached(cached));', icons_rs),
+    ('return Ok(ServiceIconLoad::Cached(previous.flatten()));', icons_rs),
     ('Ok(ServiceIconLoad::Fetched(icon))', icons_rs),
     ('records update-check failures in the developer console and audit log', updater_test),
   ):
