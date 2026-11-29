@@ -43,9 +43,9 @@
   }: Props = $props();
 
   const performanceModes = [
-    { value: "feature", label: "Feature", hint: "Preload enabled services and check loaded services every 2 seconds by default." },
-    { value: "balanced", label: "Balanced", hint: "Load services on demand and check loaded services every 4 seconds by default." },
-    { value: "performance", label: "Performance", hint: "Load on demand. Service badge and notification checks and automatic website icon fetching are off." },
+    { value: "feature", label: "Feature", hint: "Best service compatibility and most reliable alerts. Enabled services load in the background and check for updates more often." },
+    { value: "balanced", label: "Balanced", hint: "Loads services as you open them to save resources. Alerts can arrive later, and you may miss alerts from services you haven’t opened." },
+    { value: "performance", label: "Performance", hint: "Fastest mode with the least background work. You may miss incoming calls, message alerts, and other notifications." },
   ] as const;
   const pollIntervals = [0, 2, 4, 8, 15, 30, 60];
   let previewMode = $state<number | null>(null);
@@ -109,9 +109,7 @@
                       <span class:current={mode.value === selectedMode.value} title={mode.hint}>{mode.label}</span>
                     {/each}
                   </div>
-                  <p class="settings-note" id="performance-mode-help">{selectedMode.hint}
-                    {#if selectedMode.value === "performance" && osKind === "win"} Windows also hides nonselected service views.{/if}
-                  </p>
+                  <p class="settings-note" id="performance-mode-help">{selectedMode.hint}</p>
                 </div>
                 <details class="performance-details">
                   <summary>Fine-tuning</summary>
