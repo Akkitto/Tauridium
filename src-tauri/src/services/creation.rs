@@ -68,6 +68,11 @@ impl Creation {
         self.slot.queue.lock().await
     }
 
+    #[cfg(windows)]
+    pub(super) fn try_turn(&self) -> Option<impl Drop + '_> {
+        self.slot.queue.try_lock().ok()
+    }
+
     pub(super) fn is_current(&self) -> bool {
         *self.slot.generation.lock().unwrap() == self.generation
     }

@@ -30,6 +30,7 @@
     saveServiceDownloadOverride: (serviceId: string, preference: DownloadPreferenceOverride | null) => Promise<void>;
     saveServiceSuspension: (service: Service, idleSeconds: number | null) => Promise<void>;
     serviceSuspensionBusy: boolean;
+    lifecycleStatus?: "waiting" | "running" | "protected" | "suspended" | "hibernated";
     saveServiceIconInversion: (serviceId: string, inverted: boolean) => Promise<void>;
     saveTrackingException: (serviceId: string, enabled: boolean) => Promise<void>;
     serviceDownloadOverride: (serviceId: string) => DownloadPreferenceOverride | null;
@@ -64,6 +65,7 @@
     saveServiceIconInversion,
     saveServiceSuspension,
     serviceSuspensionBusy,
+    lifecycleStatus,
     saveTrackingException,
     serviceDownloadOverride,
     serviceIconInverted,
@@ -80,8 +82,17 @@
   const suspension = $derived(ownValue(appSettings.serviceWebviewSuspension, settingsServiceId));
   const suspensionNeedsContinuousWork = $derived(
     Boolean(serviceSandboxId(settingsServiceId)) || settingsSvc.isNotificationEnabled !== false || settingsSvc.isBadgeEnabled !== false ||
-    (appSettings.hibernationTimer > 0 && settingsSvc.isHibernationEnabled === true),
+    settingsSvc.isMediaBadgeEnabled === true || settingsSvc.isWakeUpEnabled === true,
   );
+  const lifecycleEnabled = $derived(appSettings.performanceMode === "performance" || appSettings.adaptiveWebviewLifecycle);
+  const lifecycleDescription = $derived(lifecycleStatus === "hibernated" ? "Hibernated. This page will reopen when selected."
+    : !suspension ? "Always running. Pausing is off for this service."
+    : !lifecycleEnabled ? "Always running. Enable pausing in Advanced settings to use this preference."
+    : suspensionNeedsContinuousWork ? "Always running. This service requires its current background settings."
+    : lifecycleStatus === "suspended" ? "Suspended. Opening this service resumes the same page."
+    : lifecycleStatus === "protected" ? "Protected. The current page could not be verified safe to pause."
+    : lifecycleStatus === "running" ? "Running. Tauridium is checking whether this service can pause."
+    : "Reload this service to start the safety checks.");
 </script>
 
 <div class="panel">
@@ -175,7 +186,9 @@
           />
           <ServiceToggle
             label={"Allow hibernation"}
-            description={"Let this service sleep when inactive to save memory."}
+            description={osKind === "win"
+              ? "Allow verified static pages to unload and reopen to save memory. Requires pausing and a hibernation delay."
+              : "Let this service sleep when inactive to save memory."}
             settingKey={"isHibernationEnabled"}
             checked={settingsSvc.isHibernationEnabled === true}
             onsave={serviceEditor.saveSetting}
@@ -196,7 +209,8 @@
           />
 
           {#if osKind === "win"}
-            <div class="set-title">WebView2 suspension</div>
+            <div class="set-title">Background lifecycle</div>
+            <p class="desc" role="status">{lifecycleDescription}</p>
             <div class="setrow">
               <label class="row-toggle">
                 <input type="checkbox" checked={Boolean(suspension)}
@@ -208,9 +222,9 @@
                   }} />
                 <span>Allow this service to suspend when invisible</span>
               </label>
-              <p class="desc">Enable only for a service that can pause messaging, sign-in refreshes and sync while hidden. Safety checks begin the next time the service opens.</p>
+              <p class="desc">Allow this only for services that can safely pause incoming calls, messaging, sign-in refreshes and sync. Reload this service to start checks after allowing suspension or hibernation.</p>
               {#if suspensionNeedsContinuousWork}
-                <p class="desc">Suspension requires an isolated session, notifications and unread badges off, and hibernation inactive.</p>
+                <p class="desc">Suspension requires an isolated session and notifications, badges, and wake-on-activity turned off.</p>
               {/if}
             </div>
             {#if suspension}

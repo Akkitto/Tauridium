@@ -266,6 +266,8 @@ struct AppState {
     local_mode: Mutex<bool>,
     local_profile: Mutex<LocalProfile>,
     created: Mutex<HashSet<String>>, // service IDs for webviews already created
+    #[cfg(windows)]
+    hibernated: Mutex<HashSet<String>>,
     known_services: Mutex<HashSet<String>>, // validated server/local identities, not renderer claims
     active: Mutex<Option<String>>,          // service ID currently displayed
     badges: services::Badges,
@@ -605,6 +607,8 @@ struct ServiceFlags {
     badge: bool,
     #[cfg(windows)]
     hibernation: bool,
+    #[cfg(windows)]
+    background_required: bool,
     indirect_badge: bool,
 }
 
@@ -617,6 +621,8 @@ impl Default for ServiceFlags {
             badge: true,
             #[cfg(windows)]
             hibernation: false,
+            #[cfg(windows)]
+            background_required: false,
             indirect_badge: false,
         }
     }

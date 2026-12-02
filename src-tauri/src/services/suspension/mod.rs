@@ -60,10 +60,77 @@ pub(crate) fn validate_settings(value: Option<&Value>) -> Result<(), String> {
     Ok(())
 }
 
+// Require an enforced script policy on the actual document response. A meta
+// tag, report-only header or absence of script elements is not sufficient.
+#[cfg(any(windows, test))]
+fn scriptless_response(response: &Value) -> bool {
+    if response.get("mimeType").and_then(Value::as_str) != Some("text/html")
+        || response.get("fromServiceWorker").and_then(Value::as_bool) == Some(true)
+        || !response
+            .get("status")
+            .and_then(Value::as_f64)
+            .is_some_and(|s| (200.0..300.0).contains(&s))
+    {
+        return false;
+    }
+    let Some(headers) = response.get("headers").and_then(Value::as_object) else {
+        return false;
+    };
+    let mut policies = headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"));
+    let Some(policy) = policies.next().and_then(|(_, value)| value.as_str()) else {
+        return false;
+    };
+    if policies.next().is_some() || !policy.is_ascii() || policy.contains([',', '\n', '\r']) {
+        return false;
+    }
+    let mut script = false;
+    for directive in policy.split(';') {
+        let mut words = directive.split_ascii_whitespace();
+        match words.next().map(str::to_ascii_lowercase).as_deref() {
+            Some("script-src")
+                if !script && words.next() == Some("'none'") && words.next().is_none() =>
+            {
+                script = true
+            }
+            Some("script-src" | "script-src-elem" | "script-src-attr") => return false,
+            _ => {}
+        }
+    }
+    script
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn scriptless_proof_requires_an_enforced_unambiguous_http_policy() {
+        let template = json!({"status":200,"mimeType":"text/html","headers":{
+            "Content-Security-Policy":"default-src 'self'; script-src 'none'; object-src 'none'"
+        }});
+        assert!(scriptless_response(&template));
+        for misleading in [
+            "default-src 'none'",
+            "script-src 'none' 'self'",
+            "script-src 'none'; script-src-attr 'unsafe-inline'",
+            "script-src 'none'; script-src-elem 'self'",
+            "script-src 'none'; script-src 'self'",
+            "script-src 'none', default-src 'self'",
+        ] {
+            let mut value = template.clone();
+            value["headers"]["Content-Security-Policy"] = misleading.into();
+            assert!(!scriptless_response(&value), "{misleading}");
+        }
+        let mut report_only = template.clone();
+        report_only["headers"] = json!({"Content-Security-Policy-Report-Only":"script-src 'none'"});
+        assert!(!scriptless_response(&report_only));
+        let mut worker = template;
+        worker["fromServiceWorker"] = true.into();
+        assert!(!scriptless_response(&worker));
+    }
 
     #[test]
     fn validates_idle_range_and_origin_without_storing_url_credentials_or_paths() {

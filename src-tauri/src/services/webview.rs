@@ -536,11 +536,17 @@ pub(super) async fn create_service_webview(
         builder = builder.initialization_script(script);
     }
     // Ignore page events from a webview invalidated while it was being created.
+    #[cfg(windows)]
+    if suspension.is_some() {
+        builder = builder.initialization_script(super::suspension::windows::DOCUMENT_GUARD);
+    }
     let sid_evt = service_id.to_string();
     let badge_view = Arc::new(BadgeView::new(
         runtime.is_some(),
         runtime.as_ref().is_none_or(|(_, scoped)| *scoped),
     ));
+    #[cfg(windows)]
+    badge_view.set_lifecycle_managed(suspension.is_some());
     let page_badges = Arc::clone(&badge_view);
     let page_creation = creation.clone();
     #[cfg(windows)]
@@ -675,7 +681,7 @@ pub(super) async fn create_service_webview(
         .add_child(builder, pos, size)
         .map_err(|e| format!("Failed to create service webview: {e}"))?;
     #[cfg(windows)]
-    if super::lifecycle::hide_inactive_on_windows(state) {
+    if super::lifecycle::hide_inactive_on_windows(state) || suspension.is_some() {
         if let Err(error) = webview.hide() {
             let _ = webview.close();
             return Err(format!("Unable to hide the new service webview: {error}"));
@@ -700,10 +706,14 @@ pub(super) async fn create_service_webview(
             .badges
             .register(service_id, Arc::clone(&badge_view), webview.clone());
         state.created.lock().unwrap().insert(service_id.to_string());
+        #[cfg(windows)]
+        state.hibernated.lock().unwrap().remove(service_id);
     }) {
         let _ = webview.close();
         return Ok(PreloadOutcome::Complete);
     }
+    #[cfg(windows)]
+    super::suspension::windows::emit_status(win.app_handle(), service_id, "waiting");
     #[cfg(windows)]
     if let Some(preference) = suspension {
         if super::suspension::windows::install(
@@ -711,11 +721,12 @@ pub(super) async fn create_service_webview(
             service_id,
             preference,
             url.clone(),
-            badge_view,
+            Arc::clone(&badge_view),
             creation.clone(),
         )
         .is_err()
         {
+            badge_view.set_lifecycle_managed(false);
             // Preserve availability when the platform callback cannot be scheduled.
             if let Err(error) = webview.navigate(url) {
                 state.badges.remove([service_id]);

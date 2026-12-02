@@ -377,3 +377,220 @@ fn compare_hidden_running_suspended_and_memory_low() {
         assert_eq!(evaluate(&view, "window.fixture.marker"), 42);
     }
 }
+
+#[test]
+#[ignore = "controlled Windows WebView2 mixed-service resource experiment"]
+fn compare_adaptive_service_mix() {
+    use serde_json::json;
+    use std::{
+        collections::HashMap,
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        time::{Duration, Instant},
+    };
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+    use windows::core::Interface;
+
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/reference", server.local_addr().unwrap());
+    // Each run visits this page once and adaptive runs restore it once.
+    let server = std::thread::spawn(move || {
+        let mut responses = 0;
+        for stream in server.incoming() {
+            let mut stream = stream.unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut first = String::new();
+            if reader.read_line(&mut first).unwrap_or_default() == 0 {
+                continue;
+            }
+            if !first.starts_with("GET /reference ") {
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                continue;
+            }
+            let mut has_session = false;
+            for line in reader.lines().map_while(Result::ok).take(100) {
+                if line.is_empty() {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':') {
+                    has_session |=
+                        name.eq_ignore_ascii_case("cookie") && value.contains("fixture=active");
+                }
+            }
+            let body = format!(
+                "<!doctype html><main id='reference'>{}</main>",
+                if has_session {
+                    "persisted session"
+                } else {
+                    "new session"
+                }
+            );
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nSet-Cookie: fixture=active; HttpOnly; Max-Age=86400; Path=/\r\nContent-Security-Policy: script-src 'none'; object-src 'none'\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            responses += 1;
+            if responses == 6 {
+                return;
+            }
+        }
+    });
+
+    fn await_reference(view: &WebView) -> serde_json::Value {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            pump_for(Duration::from_millis(50));
+            let marker = evaluate(
+                view,
+                "document.getElementById('reference')?.textContent ?? null",
+            );
+            if !marker.is_null() {
+                return marker;
+            }
+            assert!(Instant::now() < deadline, "reference fixture did not load");
+        }
+    }
+
+    for adaptive in [false, true, true, false] {
+        let host = TestWindow::new();
+        host.show(SW_SHOWNOACTIVATE);
+        let temp = tempfile::tempdir().unwrap();
+        let mut active_context = WebContext::new(Some(temp.path().join("continuous")));
+        let mut quiet_context = WebContext::new(Some(temp.path().join("quiet")));
+        let mut static_context = WebContext::new(Some(temp.path().join("reference")));
+        let continuous = builder(&mut active_context).build_as_child(&host).unwrap();
+        let quiet = builder(&mut quiet_context).build_as_child(&host).unwrap();
+        let reference = |context: &mut WebContext| {
+            WebViewBuilder::new_with_web_context(context)
+                .with_url(&url)
+                .with_focused(false)
+                .build_as_child(&host)
+                .unwrap()
+        };
+        let mut loaded_reference = Some(reference(&mut static_context));
+        assert_eq!(
+            await_reference(loaded_reference.as_ref().unwrap()),
+            "new session"
+        );
+        evaluate(
+            &continuous,
+            r#"
+          (() => {
+            const canvas = document.body.appendChild(document.createElement('canvas'));
+            const gl = canvas.getContext('webgl');
+            window.updates = 0;
+            window.maxUpdateGap = 0;
+            window.lastNotification = Date.now();
+            setInterval(() => {
+              window.updates++;
+              const now = Date.now();
+              window.maxUpdateGap = Math.max(window.maxUpdateGap, now - window.lastNotification);
+              window.lastNotification = now;
+              if (gl) {
+                gl.clearColor((window.updates % 7) / 7, 0, 0, 1);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+              }
+            }, 250);
+            return true;
+          })()
+        "#,
+        );
+        evaluate(
+            &quiet,
+            r#"
+          (() => {
+            window.record = { marker: 42, ticks: 0, payload: new Uint8Array(32*1024*1024).fill(17) };
+            setInterval(() => {
+              const end = performance.now() + 10;
+              while(performance.now() < end) window.record.payload[window.record.ticks % 128]++;
+              window.record.ticks++;
+            }, 100);
+            return true;
+          })()
+        "#,
+        );
+        host.show(SW_HIDE);
+        assert_visibility(&quiet, false, "mixed fixture background");
+        pump_for(Duration::from_millis(400));
+        let before_ticks = evaluate(&quiet, "window.record.ticks").as_u64().unwrap();
+        let before_updates = evaluate(&continuous, "window.updates").as_u64().unwrap();
+        let api: ICoreWebView2_3 = unsafe { quiet.controller().CoreWebView2() }
+            .unwrap()
+            .cast()
+            .unwrap();
+        let reference_ids = process_ids(loaded_reference.as_ref().unwrap());
+        if adaptive {
+            suspend(&api);
+            drop(loaded_reference.take());
+        }
+        // Give the isolated browser process time to finish a real teardown.
+        pump_for(Duration::from_secs(2));
+
+        let mut ids = process_ids(&quiet);
+        ids.extend(process_ids(&continuous));
+        ids.extend(reference_ids.iter().copied());
+        ids.sort_unstable();
+        ids.dedup();
+        let gpu_before = gpu_ticks(&ids);
+        let before: HashMap<_, _> = ids
+            .iter()
+            .filter_map(|&id| Some((id, process_sample(id)?)))
+            .collect();
+        let measure = Instant::now();
+        pump_for(Duration::from_secs(10));
+        let elapsed_ms = measure.elapsed().as_millis();
+        let after: HashMap<_, _> = ids
+            .iter()
+            .filter_map(|&id| Some((id, process_sample(id)?)))
+            .collect();
+        let gpu_after = gpu_ticks(&ids);
+        let cpu_ticks: u64 = after
+            .iter()
+            .filter_map(|(id, sample)| {
+                Some(sample.cpu_ticks.saturating_sub(before.get(id)?.cpu_ticks))
+            })
+            .sum();
+        let working_set: usize = after.values().map(|sample| sample.working_set).sum();
+        let private: usize = after.values().map(|sample| sample.private_bytes).sum();
+        assert_eq!(is_suspended(&api), adaptive);
+        let resume = Instant::now();
+        if adaptive {
+            unsafe { api.Resume() }.unwrap();
+        }
+        let retained = evaluate(
+            &quiet,
+            "[window.record.ticks, window.record.marker, window.record.payload.length]",
+        );
+        let resume_ms = resume.elapsed().as_millis();
+        assert_eq!(retained[1], 42);
+        assert_eq!(retained[2], 32 * 1024 * 1024);
+        let remaining_updates =
+            evaluate(&continuous, "window.updates").as_u64().unwrap() - before_updates;
+        assert!(remaining_updates > 0, "protected service remains live");
+        let restart_ms = if adaptive {
+            let restart = Instant::now();
+            let reopened = reference(&mut static_context);
+            assert_eq!(await_reference(&reopened), "persisted session");
+            Some(restart.elapsed().as_millis())
+        } else {
+            None
+        };
+        println!(
+            "mix {}",
+            json!({
+                "adaptive": adaptive, "elapsedMs": elapsed_ms, "cpuMs": cpu_ticks as f64 / 10_000.0,
+                "gpuRunningTimeTicks": gpu_before.zip(gpu_after).map(|(a,b)| b.saturating_sub(a)),
+                "workingSetBytes": working_set, "privateBytes": private, "measuredProcesses": after.len(),
+                "timerCallbacks": retained[0].as_u64().unwrap() - before_ticks,
+                "continuousCallbacks": remaining_updates,
+                "continuousMaxGapMs": evaluate(&continuous, "window.maxUpdateGap"),
+                "referenceProcessesRemaining": reference_ids.iter().filter(|id| after.contains_key(id)).count(),
+                "resumeMs": resume_ms, "reopenMs": restart_ms
+            })
+        );
+    }
+    server.join().unwrap();
+}

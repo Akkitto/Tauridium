@@ -24,6 +24,8 @@ pub(super) struct BadgeView {
     document: Mutex<BadgeDocument>,
     has_recipe: bool,
     adaptive: bool,
+    #[cfg(windows)]
+    lifecycle_managed: AtomicBool,
     evaluating: AtomicBool,
 }
 
@@ -76,6 +78,16 @@ impl BadgeView {
             host: url.host_str().map(str::to_owned),
             acknowledged: None,
         };
+    }
+
+    #[cfg(windows)]
+    pub(super) fn set_lifecycle_managed(&self, managed: bool) -> bool {
+        self.lifecycle_managed.swap(managed, Ordering::Relaxed)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn has_recipe(&self) -> bool {
+        self.has_recipe
     }
 
     #[cfg(windows)]
@@ -337,6 +349,16 @@ impl Badges {
             },
         );
         self.wakeup.notify_one();
+    }
+
+    #[cfg(windows)]
+    pub(super) fn lifecycle_managed(&self, id: &str) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .views
+            .get(id)
+            .is_some_and(|target| target.badge.lifecycle_managed.load(Ordering::Relaxed))
     }
 
     pub(super) fn refresh_view(&self, id: &str, expected: Option<&Arc<BadgeView>>) {

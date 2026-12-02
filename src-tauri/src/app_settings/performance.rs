@@ -52,6 +52,15 @@ impl PerformanceMode {
         (seconds > 0).then(|| Duration::from_secs(seconds.clamp(2, 60)))
     }
 
+    #[cfg(any(windows, test))]
+    pub(crate) fn adaptive_webview_lifecycle(settings: &Value) -> bool {
+        Self::from_settings(settings) == Self::Performance
+            || settings
+                .get("adaptiveWebviewLifecycle")
+                .and_then(Value::as_bool)
+                == Some(true)
+    }
+
     pub(crate) fn allows_icon_discovery(settings: &Value) -> bool {
         Self::from_settings(settings) != Self::Performance
             && settings
@@ -62,6 +71,7 @@ impl PerformanceMode {
 
     pub(crate) fn apply_preset(self, changes: &mut Map<String, Value>) {
         changes.insert("preloadServices".into(), (self == Self::Feature).into());
+        changes.insert("adaptiveWebviewLifecycle".into(), false.into());
         changes.insert(
             "serviceNotificationIntervalSeconds".into(),
             self.default_poll_seconds().into(),
@@ -77,6 +87,22 @@ impl PerformanceMode {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn lifecycle_requires_performance_or_an_explicit_fine_tuning_override() {
+        for preset in ["feature", "balanced"] {
+            assert!(!PerformanceMode::adaptive_webview_lifecycle(
+                &json!({"performanceMode": preset})
+            ));
+            assert!(PerformanceMode::adaptive_webview_lifecycle(&json!({
+                "performanceMode": preset, "adaptiveWebviewLifecycle": true,
+            })));
+        }
+        assert!(PerformanceMode::adaptive_webview_lifecycle(&json!({
+            "performanceMode": "performance", "adaptiveWebviewLifecycle": false,
+        })));
+        assert!(!PerformanceMode::adaptive_webview_lifecycle(&json!({})));
+    }
 
     #[test]
     fn icon_discovery_is_independent_of_cached_icon_reads() {

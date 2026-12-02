@@ -295,6 +295,7 @@ describe("service unread badge preferences", () => {
         serviceId: "badge-test", notif: true, muted: false, badge: true,
         indirectBadge: indirect === true,
         hibernation: false,
+        backgroundRequired: false,
       },
     });
   });

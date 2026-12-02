@@ -36,6 +36,8 @@ export function createAppSettingsDefaults(): AppSettings {
     grayscaleDim: 50,
     sidebarServicesLocation: "top",
     hibernationTimer: 0,
+    adaptiveWebviewLifecycle: false,
+    webviewResidencyBudget: 0,
     performanceMode: "balanced",
     serviceNotificationIntervalSeconds: 4,
     preloadServices: false,

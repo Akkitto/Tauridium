@@ -82,7 +82,7 @@ pub(super) fn hide_inactive_on_windows(state: &AppState) -> bool {
             == PerformanceMode::Performance
 }
 
-fn park_service(webview: &tauri::Webview, hidden: bool, size: Option<LogicalSize<f64>>) {
+pub(super) fn park_service(webview: &tauri::Webview, hidden: bool, size: Option<LogicalSize<f64>>) {
     if hidden {
         let _ = webview.hide();
         return;
@@ -102,7 +102,11 @@ pub(crate) fn refresh_inactive_service_visibility(app: &AppHandle, state: &AppSt
     for sid in created {
         if active.as_deref() != Some(sid.as_str()) {
             if let Some(webview) = app.get_webview(&format!("svc-{sid}")) {
-                park_service(&webview, hidden, None);
+                park_service(
+                    &webview,
+                    hidden || super::suspension::windows::hide_inactive(state, &sid),
+                    None,
+                );
             }
         }
     }
@@ -145,6 +149,8 @@ pub(super) fn activate_service_webview(
                 let _ = wv.set_focus();
                 activated = true;
             } else {
+                #[cfg(windows)]
+                let hidden = hidden || super::suspension::windows::hide_inactive(state, &sid);
                 park_service(&wv, hidden, Some(size));
             }
         }
@@ -176,6 +182,8 @@ pub(crate) fn publish_preload_exposure(window: &tauri::Window) {
     let app = window.app_handle();
     let state = app.state::<AppState>();
     if state.preload_exposed.swap(exposed, Ordering::Relaxed) != exposed {
+        #[cfg(windows)]
+        super::suspension::windows::refresh(app);
         let _ = app.emit_to(
             EventTarget::webview("main"),
             "service-preload-exposure",
@@ -190,6 +198,10 @@ pub(super) fn automatic_preload_blocked(
     service_id: &str,
 ) -> Option<PreloadOutcome> {
     if !state.known_services.lock().unwrap().contains(service_id) {
+        return Some(PreloadOutcome::Complete);
+    }
+    #[cfg(windows)]
+    if state.hibernated.lock().unwrap().contains(service_id) {
         return Some(PreloadOutcome::Complete);
     }
     let settings = state.settings.lock().unwrap();
@@ -317,11 +329,10 @@ pub(crate) fn hide_service_webviews(app: &AppHandle, state: &AppState) {
     for sid in created {
         if let Some(wv) = app.get_webview(&format!("svc-{sid}")) {
             // Hide the selected child so the shell regains input for full-screen panels.
-            park_service(
-                &wv,
-                hide_inactive || active.as_deref() == Some(sid.as_str()),
-                None,
-            );
+            let hidden = hide_inactive || active.as_deref() == Some(sid.as_str());
+            #[cfg(windows)]
+            let hidden = hidden || super::suspension::windows::hide_inactive(state, &sid);
+            park_service(&wv, hidden, None);
         }
     }
     *state.active.lock().unwrap() = None;
@@ -347,6 +358,10 @@ pub(crate) fn close_service(
     service_id: String,
     only_if_inactive: Option<bool>,
 ) -> bool {
+    // Windows inactive views are unloaded only by the activity-aware monitor.
+    if cfg!(windows) && only_if_inactive == Some(true) {
+        return false;
+    }
     if only_if_inactive == Some(true)
         && (state.desired_active.lock().unwrap().as_deref() == Some(service_id.as_str())
             || state.active.lock().unwrap().as_deref() == Some(service_id.as_str())
@@ -355,6 +370,35 @@ pub(crate) fn close_service(
         return false;
     }
     close_service_ids(&app, &state, std::slice::from_ref(&service_id));
+    true
+}
+
+#[cfg(windows)]
+pub(super) fn hibernate_monitored_view(app: &AppHandle, id: &str) -> bool {
+    let state = app.state::<AppState>();
+    let creation = state.creations.begin(id);
+    let Some(_turn) = creation.try_turn() else {
+        return false;
+    };
+    if state.desired_active.lock().unwrap().as_deref() == Some(id)
+        || state.active.lock().unwrap().as_deref() == Some(id)
+        || !state.created.lock().unwrap().contains(id)
+    {
+        return false;
+    }
+    let Some(webview) = app.get_webview(&format!("svc-{id}")) else {
+        return false;
+    };
+    if let Err(error) = webview.close() {
+        eprintln!("Unable to unload an inactive WebView2: {error}");
+        return false;
+    }
+    // A concurrent selection waits on this same slot and can recreate the view
+    // using the original storage and URL. Leave its creation token valid.
+    state.badges.remove([id]);
+    state.hibernated.lock().unwrap().insert(id.to_owned());
+    state.created.lock().unwrap().remove(id);
+    state.download_workspaces.lock().unwrap().remove(id);
     true
 }
 
@@ -369,6 +413,8 @@ pub(crate) fn close_services(app: AppHandle, state: State<'_, AppState>) {
     state.creations.cancel_all();
     *state.desired_active.lock().unwrap() = None;
     let created: Vec<String> = state.created.lock().unwrap().drain().collect();
+    #[cfg(windows)]
+    state.hibernated.lock().unwrap().clear();
     state.badges.remove(&created);
     for sid in created {
         let label = format!("svc-{sid}");
@@ -393,6 +439,8 @@ pub(super) fn close_service_ids(app: &AppHandle, state: &AppState, service_ids: 
         if let Some(wv) = app.get_webview(&label) {
             let _ = wv.close();
         }
+        #[cfg(windows)]
+        state.hibernated.lock().unwrap().remove(service_id);
         state.created.lock().unwrap().remove(service_id);
         state.download_workspaces.lock().unwrap().remove(service_id);
     }
@@ -441,10 +489,11 @@ pub(crate) async fn set_service_suspension(
             .get(&id)
             .copied()
             .unwrap_or_default();
-        if flags.notif || flags.badge {
-            return Err(
-                "Turn off notifications and unread badges for this service before opting in".into(),
-            );
+        let requires_background = flags.notif || flags.badge;
+        #[cfg(windows)]
+        let requires_background = requires_background || flags.background_required;
+        if requires_background {
+            return Err("Turn off notifications, badges, and wake-on-activity for this service before opting in".into());
         }
         let data = app
             .path()

@@ -84,6 +84,7 @@ pub(crate) fn default_app_settings_value() -> Value {
     let performance = super::performance::PerformanceMode::default();
     settings.insert("performanceMode".into(), performance.label().into());
     performance.apply_preset(&mut settings);
+    settings.insert("webviewResidencyBudget".into(), 0.into());
     settings.insert("reloadToasts".into(), true.into());
     settings.insert("prettyServiceContextMenu".into(), true.into());
     settings.insert("sidebarServiceDragReorder".into(), true.into());
@@ -343,6 +344,18 @@ pub(crate) fn validate_app_settings_value(settings: &Value) -> Result<(), String
     }
     if super::performance::PerformanceMode::parse(object.get("performanceMode")).is_none() {
         return Err("App setting performanceMode is invalid".into());
+    }
+    if !object
+        .get("adaptiveWebviewLifecycle")
+        .is_some_and(Value::is_boolean)
+    {
+        return Err("Adaptive WebView2 lifecycle requires a boolean setting".into());
+    }
+    if !matches!(
+        object.get("webviewResidencyBudget").and_then(Value::as_u64),
+        Some(0..=128)
+    ) {
+        return Err("WebView2 residency budget requires a whole number from 0 to 128".into());
     }
     if !matches!(
         object

@@ -20,6 +20,7 @@ pub(crate) struct ServiceFlagsRequest {
     badge: bool,
     indirect_badge: Option<bool>,
     hibernation: Option<bool>,
+    background_required: Option<bool>,
 }
 
 #[tauri::command]
@@ -35,6 +36,7 @@ pub(crate) fn set_service_flags(
         badge,
         indirect_badge,
         hibernation,
+        background_required,
     } = request;
     let flags = ServiceFlags {
         notif,
@@ -42,6 +44,8 @@ pub(crate) fn set_service_flags(
         badge,
         #[cfg(windows)]
         hibernation: hibernation.unwrap_or(false),
+        #[cfg(windows)]
+        background_required: background_required.unwrap_or(false),
         indirect_badge: indirect_badge.unwrap_or(false),
     };
     let previous = state
@@ -58,9 +62,15 @@ pub(crate) fn set_service_flags(
         state.badges.update_flags(&state, &service_id);
     }
     #[cfg(windows)]
-    super::suspension::windows::refresh(&app);
+    if previous.notif != flags.notif
+        || previous.badge != flags.badge
+        || previous.hibernation != flags.hibernation
+        || previous.background_required != flags.background_required
+    {
+        super::lifecycle::refresh_inactive_service_visibility(&app, &state);
+    }
     #[cfg(not(windows))]
-    let _ = (app, hibernation);
+    let _ = (app, hibernation, background_required);
     #[cfg(not(windows))]
     {
         if (previous.badge && !previous.muted) != (flags.badge && !flags.muted) {

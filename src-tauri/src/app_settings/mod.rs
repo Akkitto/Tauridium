@@ -159,6 +159,9 @@ pub(crate) fn persist_app_settings(
     let suspension_changed = cached.get(crate::services::suspension::SETTINGS_KEY)
         != settings.get(crate::services::suspension::SETTINGS_KEY)
         || cached.get("hibernationTimer") != settings.get("hibernationTimer")
+        || performance::PerformanceMode::adaptive_webview_lifecycle(&cached)
+            != performance::PerformanceMode::adaptive_webview_lifecycle(settings)
+        || cached.get("webviewResidencyBudget") != settings.get("webviewResidencyBudget")
         || cached.get("serviceSandboxes") != settings.get("serviceSandboxes");
     *cached = settings.clone();
     if before != after {
@@ -169,12 +172,8 @@ pub(crate) fn persist_app_settings(
         crate::services::stop_recipe_observers(app);
     }
     #[cfg(windows)]
-    if visibility_changed {
+    if visibility_changed || suspension_changed {
         crate::services::refresh_inactive_service_visibility(app, state);
-    }
-    #[cfg(windows)]
-    if suspension_changed {
-        crate::services::suspension::windows::refresh(app);
     }
     Ok(())
 }

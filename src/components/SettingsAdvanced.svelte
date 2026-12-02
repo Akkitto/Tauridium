@@ -143,6 +143,38 @@
                       onsave={saveAppSetting}
                     />
                   </fieldset>
+                  {#if osKind === "win"}
+                    <fieldset class="performance-options" aria-label="Windows service lifecycle" disabled={performanceBusy}>
+                      <SettingsToggle
+                        label={"Pause eligible background services"}
+                        description={appSettings.performanceMode === "performance"
+                          ? "Performance enables this. Only services you approve in their own settings can pause."
+                          : "Allow approved services to pause while hidden. Open a paused service to resume it."}
+                        settingKey={"adaptiveWebviewLifecycle"}
+                        checked={appSettings.performanceMode === "performance" || appSettings.adaptiveWebviewLifecycle}
+                        disabled={appSettings.performanceMode === "performance"}
+                        onsave={saveAppSetting}
+                      />
+                      <div class="setting-card" id="settings-option-webviewResidencyBudget">
+                        <div class="setting-copy">
+                          <span class="setting-label">Keep suspended pages in memory</span>
+                          <span class="setting-description">Unload the least recently used eligible pages first when the limit is reached. Applies only to pages you allow to hibernate.</span>
+                        </div>
+                        <select class="select setting-control" aria-label="Keep suspended pages in memory"
+                          disabled={appSettings.hibernationTimer <= 0 ||
+                            (appSettings.performanceMode !== "performance" && !appSettings.adaptiveWebviewLifecycle)}
+                          value={appSettings.webviewResidencyBudget}
+                          onchange={(event) => saveAppSetting("webviewResidencyBudget", Number(event.currentTarget.value))}>
+                          {#each [0, 1, 2, 4, 8, 16, 32, 64, 128] as budget (budget)}
+                            <option value={budget}>{budget === 0 ? "No limit" : budget}</option>
+                          {/each}
+                          {#if ![0, 1, 2, 4, 8, 16, 32, 64, 128].includes(appSettings.webviewResidencyBudget)}
+                            <option value={appSettings.webviewResidencyBudget}>{appSettings.webviewResidencyBudget}</option>
+                          {/if}
+                        </select>
+                      </div>
+                    </fieldset>
+                  {/if}
                 </details>
               </section>
 

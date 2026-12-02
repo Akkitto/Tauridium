@@ -92,6 +92,7 @@
   let iconFetchAttempted = new Set<string>();
   // Per-service loading state emitted by the backend through on_page_load.
   let statusMap = $state<Record<string, "loading" | "ready">>({});
+  let lifecycleStatus = $state<Record<string, "waiting" | "running" | "protected" | "suspended" | "hibernated">>({});
   // Error opening the active service (showService rejected it: broken recipe, invalid URL, etc.).
   let serviceLoadError = $state<string | null>(null);
   // Reorder services with drag and drop.
@@ -661,6 +662,18 @@
         if (e.payload.id === activeId) serviceLoadError = null;
       }
     });
+    if (osKind === "win") {
+      listen<{ id: string; status: (typeof lifecycleStatus)[string] }>("service-lifecycle", ({ payload }) => {
+        const { id, status } = payload;
+        if (!me || !servicesById.get(id) || (status === "hibernated" && activeId === id && view === "service")) return;
+        lifecycleStatus = { ...lifecycleStatus, [id]: status };
+        if (status === "hibernated") {
+          hibernated = new Set(hibernated).add(id);
+          const { [id]: _, ...rest } = statusMap;
+          statusMap = rest;
+        }
+      });
+    }
     // Native Services menu events use stable IDs so filtering/workspace changes cannot
     // make a numbered menu item select the wrong service.
     listen<string>("select-service-id", (e) => {
@@ -1289,7 +1302,7 @@
     if (
       !me || !appSettings.preloadServices || appSettings.performanceMode === "performance" ||
       !service || service.isEnabled === false || id === activeId || ownValue(statusMap, id) ||
-      (appSettings.hibernationTimer > 0 && service.isHibernationEnabled === true)
+      hibernated.has(id) || (osKind !== "win" && appSettings.hibernationTimer > 0 && service.isHibernationEnabled === true)
     ) return undefined;
     return preloadService(service);
   }
@@ -1323,6 +1336,7 @@
   // Schedule hibernation for an eligible inactive service.
   function scheduleHibernation(sid: string) {
     clearHibTimer(sid);
+    if (osKind === "win") return;
     const secs = appSettings.hibernationTimer;
     const svc = services.find((s) => s.id === sid);
     if (!secs || secs <= 0 || svc?.isHibernationEnabled !== true) return;
@@ -1346,6 +1360,7 @@
 
   function reconcileHibernationTimers() {
     for (const id of [...hibTimers.keys()]) clearHibTimer(id);
+    if (osKind === "win") return;
     if (!(appSettings.hibernationTimer > 0)) {
       // With hibernation disabled, there must be no delayed close left from an older setting.
       hibernated = new Set();
@@ -1375,6 +1390,8 @@
     activeId = s.id;
     clearHibTimer(s.id);
     if (hibernated.has(s.id)) {
+      const { [s.id]: _, ...remainingStatus } = lifecycleStatus;
+      lifecycleStatus = remainingStatus;
       const next = new Set(hibernated);
       next.delete(s.id);
       hibernated = next;
@@ -2396,6 +2413,7 @@
         cancelPreloading();
         await closeServices();
         statusMap = {};
+        lifecycleStatus = {};
         if (restore && restore.isEnabled !== false) selectService(restore);
         preloadRest(restore?.id);
       }
@@ -2894,6 +2912,7 @@
     auth.stopReconnect();
     await closeServices();
     statusMap = {};
+    lifecycleStatus = {};
     let cleanupError: string | null = null;
     try { await logout(); } catch (e) { cleanupError = String(e); }
     me = null;
@@ -2973,6 +2992,7 @@
         {saveServiceIconInversion}
         {saveServiceSuspension}
         {serviceSuspensionBusy}
+        lifecycleStatus={ownValue(lifecycleStatus, serviceEditor.settingsSvc.id)}
         {saveTrackingException}
         {serviceDownloadOverride}
         {serviceIconInverted}
@@ -3049,6 +3069,7 @@
               />
             {:else if settingsTab === "services"}
               <SettingsServices
+                {osKind}
                 {MANAGED_SERVICE_PAGE_SIZE}
                 bind:appSettings
                 {clearServiceExportSelection}

@@ -234,6 +234,7 @@ export function setServiceFlags(s: Service): Promise<void> {
       badge: s.isBadgeEnabled !== false,
       indirectBadge: s.isIndirectMessageBadgeEnabled === true,
       hibernation: s.isHibernationEnabled === true,
+      backgroundRequired: s.isMediaBadgeEnabled === true || s.isWakeUpEnabled === true,
     },
   });
 }
@@ -384,6 +385,8 @@ export interface AppSettings {
   grayscaleDim: number;
   sidebarServicesLocation: "top" | "center" | "bottom";
   hibernationTimer: number;
+  adaptiveWebviewLifecycle: boolean;
+  webviewResidencyBudget: number;
   performanceMode: "feature" | "balanced" | "performance";
   serviceNotificationIntervalSeconds: number;
   preloadServices: boolean;
