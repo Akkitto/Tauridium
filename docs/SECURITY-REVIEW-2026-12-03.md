@@ -5,8 +5,8 @@ official RustSec database, commit `9afcb8773b181437b23d6cb3bed67e416adb0e66`.
 The gate scans both complete lockfiles. It fails on new findings, yanks,
 expired assessments or changes to the lock fingerprints.
 
-- Application lock SHA-256 `5cada3471d73219d52078d1185cc8e2e9b5c91f22912e9671c4a6f3bcdaa2744`.
-- Builder lock SHA-256 `ea0dab1ca83264694f73ec76580f39c0e9c218366f602c11f9bb0cb1556a4840`.
+- Application lock SHA-256 `57884822f1a8242744299994f4dcd5f9177b8e55cba27e14be708a3da4d6a66a`.
+- Builder lock SHA-256 `c2ae3dbdd40e626059e96e852c30772e6c316f5472d18c8e552402c0b1e09653`.
 - The Tauri CLI 2.13.0 and bundler 2.11.0 use the supported
   tauri-macos-sign 2.5.0 parent and RSA 0.10.0. The RSA 0.9 exception has
   been removed. The new builder also drops rustybuzz and ttf-parser.
@@ -33,5 +33,6 @@ expired assessments or changes to the lock fingerprints.
   Wry and native dialogs can migrate together.
 
 The updater 2.14.1 sources match the prior vendored runtime source byte
-for byte and now select ZIP 9 upstream. The application still resolves the
-same exact ZIP parser, with its version-bound signature configuration intact.
+for byte and now select ZIP 9 upstream. The application and builder both pin ZIP 9.9.0. This refresh includes the
+upstream fix for [the strict validation and streaming extraction mismatch](https://github.com/zip-rs/zip2/security/advisories/GHSA-h5xf-qc2v-94w6).
+Tauridium retains the updater signature check and existing extraction limits.

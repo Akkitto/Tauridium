@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "applicationLockSha256": "5cada3471d73219d52078d1185cc8e2e9b5c91f22912e9671c4a6f3bcdaa2744",
-  "builderLockSha256": "ea0dab1ca83264694f73ec76580f39c0e9c218366f602c11f9bb0cb1556a4840",
+  "applicationLockSha256": "57884822f1a8242744299994f4dcd5f9177b8e55cba27e14be708a3da4d6a66a",
+  "builderLockSha256": "c2ae3dbdd40e626059e96e852c30772e6c316f5472d18c8e552402c0b1e09653",
   "assessments": [
     {
       "lock": "src-tauri/Cargo.lock",
