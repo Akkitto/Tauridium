@@ -45,9 +45,9 @@ Cargo vendor layout and npm cacache layout used by the current Flatpak builder t
 and `--check` fails when either committed source manifest is stale.
 
 `tauri-cli-cargo-sources.json` is the pinned offline source set for
-`tauri-cli 2.12.4`; regenerate it with `tools/generate_flatpak_sources.py`
-against the verified `flatpak/tauri-cli.Cargo.lock` shipped in that exact crate before a
-dependency/toolchain change. The exact flatpak-builder-tools revision used for a
+the checksum-verified patched Tauri CLI. Regenerate it with
+`tools/generate_flatpak_sources.py` from the exact patched
+`flatpak/tauri-cli.Cargo.lock` when changing the builder dependencies. The exact flatpak-builder-tools revision used for a
 Flathub submission should be recorded in the human-authored submission PR.
 
 The AppIndicator dependency is vendored from Flathub `shared-modules` revision

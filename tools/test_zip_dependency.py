@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class ZipDependencyTests(unittest.TestCase):
   def test_runtime_and_windows_updater_use_the_exact_maintained_parser(self):
     lock = tomllib.loads((ROOT / "src-tauri/Cargo.lock").read_text(encoding="utf-8"))
-    self.assertEqual([row["version"] for row in lock["package"] if row["name"] == "zip"], ["9.1.2"])
+    self.assertEqual([row["version"] for row in lock["package"] if row["name"] == "zip"], ["9.9.0"])
     [updater] = [row for row in lock["package"] if row["name"] == "tauri-plugin-updater"]
     self.assertEqual(updater["version"], "2.14.1")
     self.assertEqual(updater["source"], "registry+https://github.com/rust-lang/crates.io-index")

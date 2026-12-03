@@ -26,7 +26,7 @@ class Patch0714Tests(unittest.TestCase):
     for target in manifest.get("target", {}).values():
       self.assertNotIn("flate2", target.get("dependencies", {}))
     self.assertIn(
-      'zip = { version = "=9.1.2", default-features = false, features = ["deflate-flate2"] }',
+      'zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2"] }',
       CARGO,
     )
 

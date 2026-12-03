@@ -85,7 +85,7 @@ def prepare(output: Path, cli: bytes, bundler: bytes, policy: dict, lock: bytes)
   replace_once(manifest, 'version = "' + policy["tauriCli"] + '"\n', 'version = "' + policy["tauriCliBuild"] + '"\n')
   replace_once(manifest, '[dependencies.tauri-bundler]\n', '[dependencies.tauri-bundler]\npath = "tauridium-bundler"\n')
   for path in (manifest, bundled / "Cargo.toml"):
-    replace_once(path, '[dependencies.zip]\nversion = "9"\n', '[dependencies.zip]\nversion = "=9.1.2"\n')
+    replace_once(path, '[dependencies.zip]\nversion = "9"\n', '[dependencies.zip]\nversion = "=9.9.0"\n')
   replace_once(bundled / "Cargo.toml",
                '[target.\'cfg(target_os = "linux")\'.dependencies.rpm]\nversion = "0.30"\nfeatures = ["bzip2-compression"]\n',
                '[target.\'cfg(target_os = "linux")\'.dependencies.rpm]\nversion = "0.30"\ndefault-features = false\n'
