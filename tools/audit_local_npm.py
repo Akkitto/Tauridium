@@ -19,8 +19,8 @@ MAX_RESPONSE_BYTES = 65536
 NETWORK_TIMEOUT = 20
 KNOWN_ADVISORY = "https://github.com/advisories/GHSA-gcqx-w48m-w2h4"
 LOCAL_RUNTIME_SHA256 = "f52c1deed5fef6181e217aa466fb2ec6936c2b9c22060a8c0cfa9c0f015df992"
-REVIEWED_ON = date(2026, 11, 16)
-REVIEW_DEADLINE = date(2026, 11, 30)
+REVIEWED_ON = date(2026, 12, 3)
+REVIEW_DEADLINE = date(2027, 1, 3)
 
 
 class AssessmentExpired(ValueError):

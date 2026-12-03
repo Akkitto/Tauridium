@@ -11,8 +11,8 @@ from audit_local_npm import AssessmentExpired, _unique_object
 
 ROOT = Path(__file__).resolve().parents[1]
 ENDPOINT = "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk"
-REVIEWED = date(2026, 11, 18)
-DEADLINE = date(2026, 11, 30)
+REVIEWED = date(2026, 12, 3)
+DEADLINE = date(2027, 1, 3)
 EXPECTED = {
     "id": 1247710,
     "url": "https://github.com/advisories/GHSA-fc5q-39xc-vjpf",

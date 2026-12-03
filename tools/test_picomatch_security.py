@@ -18,23 +18,23 @@ ROOT = Path(__file__).resolve().parents[1]
 class PicomatchSecurityTests(unittest.TestCase):
     def test_only_exact_current_advisory_is_assessed(self):
         report = {"picomatch": [copy.deepcopy(audit.EXPECTED)]}
-        accepted = audit.evaluate(report, date(2026, 11, 18))
+        accepted = audit.evaluate(report, date(2026, 12, 3))
         self.assertEqual(accepted[0]["status"], "concretely-backported")
-        self.assertEqual(accepted[0]["expires"], "2026-11-30")
+        self.assertEqual(accepted[0]["expires"], "2027-01-03")
         for field, value in (("id", 0), ("severity", "critical"), ("vulnerable_versions", "*")):
             changed = copy.deepcopy(report)
             changed["picomatch"][0][field] = value
             with self.subTest(field=field), self.assertRaises(ValueError):
-                audit.evaluate(changed, date(2026, 11, 18))
+                audit.evaluate(changed, date(2026, 12, 3))
 
     def test_new_duplicate_or_other_package_findings_fail(self):
         for report in ({"other": []}, {"picomatch": [{"id": 9999}]},
                        {"picomatch": [audit.EXPECTED, audit.EXPECTED]}, {"picomatch": None}):
             with self.subTest(report=report), self.assertRaises(ValueError):
-                audit.evaluate(report, date(2026, 11, 18))
+                audit.evaluate(report, date(2026, 12, 3))
 
     def test_review_does_not_apply_before_or_after_its_exact_window(self):
-        for day in (date(2026, 11, 17), date(2026, 12, 1)):
+        for day in (date(2026, 12, 2), date(2027, 1, 4)):
             with self.subTest(day=day), self.assertRaises(audit.AssessmentExpired):
                 audit.evaluate({}, day)
 

@@ -157,11 +157,11 @@ def main() -> int:
       fail(f"pinned Rust formatter toolchain invariant is missing: {marker}")
 
   expected_frontend_fixes = {
-    "node_modules/source-map-js": "1.2.2",
-    "node_modules/rolldown": "1.2.19",
+    "node_modules/source-map-js": "1.3.0",
+    "node_modules/rolldown": "1.3.4",
     "node_modules/lightningcss": "1.33.0",
     "node_modules/nanoid": "3.3.20",
-    "node_modules/postcss": "8.5.32",
+    "node_modules/postcss": "8.5.34",
   }
   locked_packages = lock.get("packages", {})
   for package_path, expected_version in expected_frontend_fixes.items():
@@ -1683,7 +1683,7 @@ def main() -> int:
       fail(f"Windows CI is missing native workflow gate: {command}")
   for marker in (
     "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-    "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+    "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
     "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
     "just package-handoff",
     "just bundle-target ${{ matrix.target }}",
