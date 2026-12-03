@@ -867,6 +867,13 @@ function Test-Service-Menus {
   } finally {
     try {
       if ($script:Child -and -not $script:Child.HasExited) { Stop-Tauridium }
+    } catch {
+      Stop-HttpFixtureServer $Server
+      $ServerErrors = Join-Path $Fixture 'server-errors.log'
+      if (Test-Path -LiteralPath $ServerErrors) {
+        Get-Content -LiteralPath $ServerErrors -Tail 10 | ForEach-Object { Write-Host $_ }
+      }
+      throw
     } finally { Stop-HttpFixtureServer $Server }
   }
 }

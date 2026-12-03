@@ -43,24 +43,33 @@ function Start-HttpFixtureServer {
 function Wait-HttpFixtureServer {
   param([Parameter(Mandatory = $true)]$Server, [ValidateRange(1,45)][int]$Seconds = 15)
   $Deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+  $LastConnectionError = 'no response'
   do {
     if ($Server.Process.HasExited) {
       throw "HTTP fixture server exited with code $($Server.Process.ExitCode) before becoming ready."
     }
+    # This fixture is bound to an IPv4 loopback address. Bypass runner proxy
+    # discovery for this request only, including under Windows PowerShell 5.1.
+    $Request = [Net.HttpWebRequest][Net.WebRequest]::Create("http://127.0.0.1:$($Server.Port)/fixture.html")
+    $Request.Proxy = $null
+    $Request.KeepAlive = $false
+    $Request.AllowAutoRedirect = $false
+    $Request.Timeout = 2000
     try {
-      $Response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$($Server.Port)/fixture.html" -TimeoutSec 2
-      if ($Response.StatusCode -eq 200) { return }
-    } catch {
-      # PowerShell 5.1 uses WebException; PowerShell 7 uses HttpClient exceptions.
-      # Retry only connection/timeout failures, not script or HTTP status errors.
-      if ($_.Exception -is [Net.WebException] -and $_.Exception.Status -eq [Net.WebExceptionStatus]::ProtocolError) { throw }
-      if ($_.Exception -isnot [Net.WebException] -and $_.Exception.GetType().FullName -notin @(
-        'System.Net.Http.HttpRequestException', 'System.Threading.Tasks.TaskCanceledException'
-      )) { throw }
+      $Response = $Request.GetResponse()
+      try {
+        if ($Response.StatusCode -eq [Net.HttpStatusCode]::OK) { return }
+        throw "Unexpected HTTP fixture status: $([int]$Response.StatusCode)."
+      } finally { $Response.Dispose() }
+    } catch [Net.WebException] {
+      $ErrorResponse = $_.Exception.Response
+      if ($ErrorResponse) { $ErrorResponse.Dispose() }
+      if ($_.Exception.Status -notin @('ConnectFailure','Timeout','ReceiveFailure')) { throw }
+      $LastConnectionError = $_.Exception.Status
     }
     Start-Sleep -Milliseconds 100
   } while ([DateTime]::UtcNow -lt $Deadline)
-  throw 'Timed out waiting for the local HTTP fixture server.'
+  throw "Timed out waiting for the local HTTP fixture server on port $($Server.Port) ($LastConnectionError)."
 }
 
 function Stop-HttpFixtureServer {

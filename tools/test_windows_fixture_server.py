@@ -69,6 +69,24 @@ if ($Log -notmatch 'GET /fixture.html HTTP/1.1" 200') { throw 'HTTP request log 
 if (-not (Test-Path -LiteralPath (Join-Path $Directory 'server.log'))) { throw 'Missing stdout log.' }
 """)
 
+  def test_loopback_readiness_bypasses_the_runner_proxy(self) -> None:
+    self.run_fixture(r"""
+$Listener.Stop()
+$Server = Start-HttpFixtureServer -Python $Python -Directory $Directory -Port $Port
+$PreviousProxy = [Net.WebRequest]::DefaultWebProxy
+$Proxy = New-Object Net.WebProxy("http://127.0.0.1:1", $false)
+try {
+  [Net.WebRequest]::DefaultWebProxy = $Proxy
+  Wait-HttpFixtureServer $Server -Seconds 5
+  if (-not [Object]::ReferenceEquals([Net.WebRequest]::DefaultWebProxy, $Proxy)) {
+    throw 'The local readiness check modified the runner proxy.'
+  }
+} finally {
+  [Net.WebRequest]::DefaultWebProxy = $PreviousProxy
+  Stop-HttpFixtureServer $Server
+}
+""")
+
   def test_server_exit_is_reported_and_cleaned_up(self) -> None:
     self.run_fixture(r"""
 $Server = $null
