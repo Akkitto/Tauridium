@@ -777,12 +777,11 @@ function Test-Service-Pixel([int]$X,[int]$Y) {
 function Test-Service-Menus {
   $Fixture=Join-Path $Output 'synthetic-service'; [IO.Directory]::CreateDirectory($Fixture) | Out-Null
   [IO.File]::WriteAllText((Join-Path $Fixture 'fixture.html'),'<!doctype html><meta charset="utf-8"><style>html,body{margin:0;min-height:100%;background:#20e0a0;color:#111}</style><h1>REAL NATIVE SERVICE VIEW</h1><p>Account-free service menu fixture</p>',$Utf8)
-  $Listener=New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback,0)
-  $Listener.Start(); $Port=$Listener.LocalEndpoint.Port; $Listener.Stop()
   $Python=(Get-Command python.exe -ErrorAction Stop).Source
-  $Server=Start-HttpFixtureServer -Python $Python -Directory $Fixture -Port $Port
+  $Server=Start-HttpFixtureServer -Python $Python -Directory $Fixture
   try {
-    Wait-HttpFixtureServer $Server
+    Wait-HttpFixtureServer $Server -Seconds 30
+    $Port = $Server.Port
     $Services=@(
       @{id='menu-alpha';name='Alpha fixture';recipeId='custom-website';isEnabled=$true;isLocalRecipe=$true;order=0;customUrl="http://127.0.0.1:$Port/fixture.html?alpha"},
       @{id='menu-beta';name='Beta fixture';recipeId='custom-website';isEnabled=$true;isLocalRecipe=$true;order=1;customUrl="http://127.0.0.1:$Port/fixture.html?beta"}

@@ -50,7 +50,7 @@ class WindowsFixtureServerTests(unittest.TestCase):
   def test_serves_paths_with_spaces_without_a_window_and_collects_logs(self) -> None:
     self.run_fixture(r"""
 $Listener.Stop()
-$Server = Start-HttpFixtureServer -Python $Python -Directory $Directory -Port $Port
+$Server = Start-HttpFixtureServer -Python $Python -Directory $Directory
 $ServerId = $Server.Process.Id
 try {
   Wait-HttpFixtureServer $Server
@@ -59,20 +59,21 @@ try {
   }
   $Server.Process.Refresh()
   if ($Server.Process.MainWindowHandle -ne [IntPtr]::Zero) { throw 'Fixture created a visible window.' }
-  $Response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/fixture.html" -TimeoutSec 2
+  if ($Server.Port -le 0) { throw 'The server did not report its allocated port.' }
+  $Response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$($Server.Port)/fixture.html" -TimeoutSec 2
   if ($Response.Content -ne 'synthetic service') { throw 'Wrong fixture response.' }
 } finally { Stop-HttpFixtureServer $Server }
 Stop-HttpFixtureServer $Server
 if (Get-Process -Id $ServerId -ErrorAction SilentlyContinue) { throw 'Fixture process leaked.' }
 $Log = [IO.File]::ReadAllText((Join-Path $Directory 'server-errors.log'))
 if ($Log -notmatch 'GET /fixture.html HTTP/1.1" 200') { throw 'HTTP request log was not collected.' }
-if (-not (Test-Path -LiteralPath (Join-Path $Directory 'server.log'))) { throw 'Missing stdout log.' }
+if ([IO.File]::ReadAllText((Join-Path $Directory 'server.log')) -ne [string]$Server.Port) { throw 'Startup log port mismatch.' }
 """)
 
   def test_loopback_readiness_bypasses_the_runner_proxy(self) -> None:
     self.run_fixture(r"""
 $Listener.Stop()
-$Server = Start-HttpFixtureServer -Python $Python -Directory $Directory -Port $Port
+$Server = Start-HttpFixtureServer -Python $Python -Directory $Directory
 $PreviousProxy = [Net.WebRequest]::DefaultWebProxy
 $Proxy = New-Object Net.WebProxy("http://127.0.0.1:1", $false)
 try {
@@ -113,7 +114,7 @@ if ([IO.File]::ReadAllText((Join-Path $Directory 'server-errors.log')).Length -e
     self.run_fixture(r"""
 $Listener.Stop()
 Remove-Item -LiteralPath (Join-Path $Directory 'fixture.html')
-$Server = Start-HttpFixtureServer -Python $Python -Directory $Directory -Port $Port
+$Server = Start-HttpFixtureServer -Python $Python -Directory $Directory
 $Failed = $false
 try {
   try { Wait-HttpFixtureServer $Server -Seconds 5 }
@@ -128,7 +129,7 @@ try {
   def test_cleanup_runs_when_the_consumer_fails(self) -> None:
     self.run_fixture(r"""
 $Listener.Stop()
-$Server = Start-HttpFixtureServer -Python $Python -Directory $Directory -Port $Port
+$Server = Start-HttpFixtureServer -Python $Python -Directory $Directory
 $ServerId = $Server.Process.Id
 $Caught = $false
 try {
