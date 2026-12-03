@@ -16,7 +16,7 @@ class RuntimeSecurityUpgradeTests(unittest.TestCase):
                 "dangerousInsecureTransportProtocol"):
       self.assertFalse(updater.get(key, False), key)
     manifest = tomllib.loads((ROOT / "src-tauri/Cargo.toml").read_text(encoding="utf-8"))
-    self.assertEqual(manifest["dependencies"]["tauri-plugin-updater"]["version"], "=2.14.0")
+    self.assertEqual(manifest["dependencies"]["tauri-plugin-updater"]["version"], "=2.14.1")
     package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
     self.assertEqual(package["dependencies"]["@tauri-apps/api"], "2.12.5")
 

@@ -53,7 +53,7 @@ class Patch0505Tests(unittest.TestCase):
     workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
     for marker in (
       "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-      "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+      "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
       "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
       "just ci",
       "just package-handoff",
@@ -90,7 +90,7 @@ class Patch0505Tests(unittest.TestCase):
 
   def test_updater_plugin_supports_installer_specific_manifest_keys(self) -> None:
     lock = (ROOT / "src-tauri/Cargo.lock").read_text(encoding="utf-8")
-    self.assertIn('name = "tauri-plugin-updater"\nversion = "2.14.0"', lock)
+    self.assertIn('name = "tauri-plugin-updater"\nversion = "2.14.1"', lock)
 
   @unittest.skipUnless(updater_signature.find_minisign(), "Real Minisign required; run just init or nix develop")
   def test_updater_manifest_emits_generic_and_installer_specific_keys(self) -> None:
@@ -143,10 +143,15 @@ class Patch0505Tests(unittest.TestCase):
         self.assertIn(key, platforms)
       self.assertTrue(platforms["windows-x86_64"]["url"].endswith("-setup.exe"))
 
-  def test_dependabot_keeps_action_dependencies_current(self) -> None:
-    dependabot = (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8")
-    self.assertIn("package-ecosystem: github-actions", dependabot)
-    self.assertIn("interval: weekly", dependabot)
+  def test_all_dependabot_version_checks_are_monthly(self) -> None:
+    config = (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8")
+    entries = config.split("  - package-ecosystem: ")[1:]
+    self.assertEqual({entry.splitlines()[0] for entry in entries}, {"npm", "cargo", "github-actions"})
+    self.assertEqual(len(entries), 3)
+    for entry in entries:
+      with self.subTest(ecosystem=entry.splitlines()[0]):
+        self.assertEqual([line.strip() for line in entry.splitlines() if line.strip().startswith("interval:")],
+                         ["interval: monthly"])
 
 
 if __name__ == "__main__":

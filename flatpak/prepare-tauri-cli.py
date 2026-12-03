@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare the same checksum-verified, explicitly patched CLI on every platform.
 
-Upstream CLI 2.12.4 and bundler 2.10.4 use ZIP 9. Their exact reviewed ZIP
+The pinned upstream CLI and bundler use ZIP 9. Their exact reviewed ZIP
 pin, unused RPM signing stack, reviewed dependency lock and CLI build identity
 are changed. No patch is made in Cargo's shared registry.
 """

@@ -193,6 +193,34 @@ public static class ChromeNative {
       throw new InvalidOperationException("Native Settings shortcut input was blocked.");
     }
   }
+  private static Input KeyInput(ushort key,ushort scan,uint flags) {
+    Input input=new Input(); input.Type=1;
+    input.Data.Keyboard.Key=key;
+    input.Data.Keyboard.Scan=scan;
+    input.Data.Keyboard.Flags=flags;
+    return input;
+  }
+  public static void SettingsSearchText(IntPtr owner,string value) {
+    if (GetForegroundWindow()!=owner) throw new InvalidOperationException("Refusing to type into a background test window.");
+    const uint keyUp=2, unicode=4;
+    Input controlUp=KeyInput(0x11,0,keyUp), aUp=KeyInput(0x41,0,keyUp);
+    // The test owns input on the fresh runner. Clear modifiers, select the
+    // existing query, and type through Windows in one ordered input batch.
+    var input=new System.Collections.Generic.List<Input> {
+      KeyInput(0x10,0,keyUp), KeyInput(0x12,0,keyUp), controlUp,
+      KeyInput(0x11,0,0), KeyInput(0x41,0,0), aUp, controlUp
+    };
+    foreach (char character in value) {
+      input.Add(KeyInput(0,(ushort)character,unicode));
+      input.Add(KeyInput(0,(ushort)character,unicode|keyUp));
+    }
+    LastInputCount=SendInput((uint)input.Count,input.ToArray(),Marshal.SizeOf(typeof(Input)));
+    LastInputError=Marshal.GetLastWin32Error();
+    if (LastInputCount!=(uint)input.Count) {
+      SendInput(2,new Input[]{aUp,controlUp},Marshal.SizeOf(typeof(Input)));
+      throw new InvalidOperationException("Native Settings search text input was blocked.");
+    }
+  }
   public static void ClickPoint(IntPtr owner,int x,int y,bool right) {
     Point p=new Point(); p.X=x; p.Y=y;
     if (GetAncestor(WindowFromPoint(p),2)!=owner) throw new InvalidOperationException("Refusing to click outside the test window.");
@@ -548,10 +576,19 @@ function Search-Settings-For([string]$Query, [string]$SelectionKeys = '{ENTER}',
     # native control to own focus (for example after a clipboard operation).
     (Find-Control 'Search settings').SetFocus()
     Wait-For { Test-SettingsSearchFocus } 'Settings search keyboard focus'
-    [Windows.Forms.SendKeys]::SendWait('^a')
   }
-  [Windows.Forms.SendKeys]::SendWait($Query)
-  Wait-For { (Search-Settings-Value) -ceq $Query } "Settings search value for '$Query'"
+  [ChromeNative]::SettingsSearchText($script:Window, $Query)
+  # UI Automation can report focus before WebView2 routes keyboard input to
+  # the edit. Replace the query once if its value has not caught up.
+  $RetryAt = [DateTime]::UtcNow.AddSeconds(3)
+  Wait-For { (Search-Settings-Value) -ceq $Query -or [DateTime]::UtcNow -ge $RetryAt } 'initial Settings search input'
+  if ((Search-Settings-Value) -cne $Query) {
+    Activate-Tauridium
+    (Find-Control 'Search settings').SetFocus()
+    Wait-For { Test-SettingsSearchFocus } 'Settings search keyboard focus before retry'
+    [ChromeNative]::SettingsSearchText($script:Window, $Query)
+  }
+  Wait-For { (Search-Settings-Value) -ceq $Query -and (Test-SettingsSearchFocus) } "Settings search value for '$Query'"
   [Windows.Forms.SendKeys]::SendWait($SelectionKeys)
 }
 function Test-Settings-Search {
@@ -830,6 +867,13 @@ function Test-Service-Menus {
   } finally {
     try {
       if ($script:Child -and -not $script:Child.HasExited) { Stop-Tauridium }
+    } catch {
+      Stop-HttpFixtureServer $Server
+      $ServerErrors = Join-Path $Fixture 'server-errors.log'
+      if (Test-Path -LiteralPath $ServerErrors) {
+        Get-Content -LiteralPath $ServerErrors -Tail 10 | ForEach-Object { Write-Host $_ }
+      }
+      throw
     } finally { Stop-HttpFixtureServer $Server }
   }
 }

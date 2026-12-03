@@ -44,7 +44,7 @@ class LocalNpmAdvisoryTests(unittest.TestCase):
         self.addCleanup(mock.patch.stopall)
         self.run = mock.patch.object(AUDIT.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")).start()
 
-    def check(self, payload=None, today=date(2026, 11, 16)):
+    def check(self, payload=None, today=date(2026, 12, 3)):
         with mock.patch.object(AUDIT, "_fetch_advisories", return_value=self.payload if payload is None else payload):
             return AUDIT.check(self.root, today=today)
 
@@ -77,9 +77,9 @@ class LocalNpmAdvisoryTests(unittest.TestCase):
                     self.check(changed)
 
     def test_assessment_expires_and_cannot_silently_extend_its_deadline(self):
-        self.check(today=date(2026, 11, 30))
+        self.check(today=date(2027, 1, 3))
         with self.assertRaisesRegex(ValueError, "Expired"):
-            self.check(today=date(2026, 12, 1))
+            self.check(today=date(2027, 1, 4))
         self.policy["expires"] = "2099-01-01"
         (self.root / "data/local-npm-advisory-policy.json").write_text(json.dumps(self.policy), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "Expired or unreviewed"):
@@ -87,8 +87,8 @@ class LocalNpmAdvisoryTests(unittest.TestCase):
 
     def test_review_date_is_bound_and_cannot_be_used_before_review(self):
         with self.assertRaises(AUDIT.AssessmentExpired):
-            self.check(today=date(2026, 11, 15))
-        self.policy["reviewedAt"] = "2026-11-17"
+            self.check(today=date(2026, 12, 2))
+        self.policy["reviewedAt"] = "2026-12-04"
         (self.root / "data/local-npm-advisory-policy.json").write_text(json.dumps(self.policy), encoding="utf-8")
         with self.assertRaises(AUDIT.AssessmentExpired):
             self.check()

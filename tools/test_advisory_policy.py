@@ -15,14 +15,22 @@ class AdvisoryPolicyTests(unittest.TestCase):
                    "vulnerabilities": {"list": [{"advisory": {"id": "RUSTSEC-2023-0071"}, "package": {"name": "rsa", "version": "0.9.10"}}]},
                    "warnings": {}}
 
-  def test_exact_sdk_scope_and_version_are_required(self):
-    accepted = audit.evaluate("flatpak/tauri-cli.Cargo.lock", self.report, self.policy, date(2026, 10, 15))
-    self.assertEqual(accepted[0]["status"], "not-affected-under-enforced-controls")
+  def test_retired_rsa_finding_is_rejected_if_reintroduced(self):
+    for lock in audit.LOCKS:
+      with self.subTest(lock=lock), self.assertRaisesRegex(SystemExit, "unassessed"):
+        audit.evaluate(lock, self.report, self.policy, date(2026, 12, 3))
+
+  def test_builder_maintenance_scope_and_version_are_required(self):
+    self.report["vulnerabilities"]["list"] = []
+    finding = {"advisory": {"id": "RUSTSEC-2024-0436"}, "package": {"name": "paste", "version": "1.0.15"}}
+    self.report["warnings"]["unmaintained"] = [finding]
+    accepted = audit.evaluate(audit.LOCKS[1], self.report, self.policy, date(2026, 12, 3))
+    self.assertEqual(accepted[0]["status"], "reviewed-maintenance-warning")
     with self.assertRaisesRegex(SystemExit, "unassessed"):
-      audit.evaluate("src-tauri/Cargo.lock", self.report, self.policy, date(2026, 10, 15))
-    self.report["vulnerabilities"]["list"][0]["package"]["version"] = "0.9.11"
+      audit.evaluate(audit.LOCKS[0], self.report, self.policy, date(2026, 12, 3))
+    finding["package"]["version"] = "1.0.16"
     with self.assertRaisesRegex(SystemExit, "unassessed"):
-      audit.evaluate("flatpak/tauri-cli.Cargo.lock", self.report, self.policy, date(2026, 10, 15))
+      audit.evaluate(audit.LOCKS[1], self.report, self.policy, date(2026, 12, 3))
 
   def test_public_diagnostics_classify_expiry_without_echoing_private_errors(self):
     private = "synthetic-private-parser-detail"
@@ -34,11 +42,16 @@ class AdvisoryPolicyTests(unittest.TestCase):
     self.assertNotIn(private, unknown)
 
   def test_expiry_and_upstream_new_findings_fail_closed(self):
+    self.report["vulnerabilities"]["list"] = []
+    finding = {"advisory": {"id": "RUSTSEC-2026-0543"}, "package": {"name": "chrono", "version": "0.4.45"}}
+    self.report["warnings"]["unmaintained"] = [finding]
+    accepted = audit.evaluate(audit.LOCKS[1], self.report, self.policy, date(2027, 1, 3))
+    self.assertEqual(accepted[0]["expires"], "2027-01-03")
     with self.assertRaisesRegex(SystemExit, "expired"):
-      audit.evaluate("flatpak/tauri-cli.Cargo.lock", self.report, self.policy, date(2026, 12, 1))
-    self.report["vulnerabilities"]["list"][0]["advisory"]["id"] = "RUSTSEC-2099-9999"
+      audit.evaluate(audit.LOCKS[1], self.report, self.policy, date(2027, 1, 4))
+    finding["advisory"]["id"] = "RUSTSEC-2099-9999"
     with self.assertRaisesRegex(SystemExit, "unassessed"):
-      audit.evaluate("flatpak/tauri-cli.Cargo.lock", self.report, self.policy, date(2026, 10, 15))
+      audit.evaluate(audit.LOCKS[1], self.report, self.policy, date(2027, 1, 3))
 
   def test_manual_ignores_and_filters_are_never_accepted(self):
     self.report["settings"]["ignore"] = ["RUSTSEC-2023-0071"]
@@ -53,9 +66,9 @@ class AdvisoryPolicyTests(unittest.TestCase):
     finding = {"advisory": {"id": "RUSTSEC-2026-0371"}, "package": {"name": "zbus_names", "version": "4.3.5"}}
     report["vulnerabilities"]["list"] = []
     report["warnings"] = {"unmaintained": [finding]}
-    accepted = audit.evaluate("src-tauri/Cargo.lock", report, self.policy, date(2026, 10, 17))
+    accepted = audit.evaluate("src-tauri/Cargo.lock", report, self.policy, date(2026, 12, 3))
     self.assertEqual(accepted[0]["status"], "reviewed-maintenance-warning")
-    self.assertEqual(accepted[0]["expires"], "2026-11-30")
+    self.assertEqual(accepted[0]["expires"], "2027-01-03")
     for advisory, package, version in (
       ("RUSTSEC-2026-0370", "zvariant", "5.15.1"),
       ("RUSTSEC-2026-0372", "zvariant_derive", "5.15.1"),
@@ -64,12 +77,12 @@ class AdvisoryPolicyTests(unittest.TestCase):
         related = copy.deepcopy(report)
         related["warnings"]["unmaintained"] = [{"advisory": {"id": advisory},
           "package": {"name": package, "version": version}}]
-        reviewed = audit.evaluate("src-tauri/Cargo.lock", related, self.policy, date(2026, 10, 17))
+        reviewed = audit.evaluate("src-tauri/Cargo.lock", related, self.policy, date(2026, 12, 3))
         self.assertEqual(reviewed[0]["status"], "reviewed-maintenance-warning")
-        self.assertEqual(reviewed[0]["expires"], "2026-11-30")
+        self.assertEqual(reviewed[0]["expires"], "2027-01-03")
         related["vulnerabilities"]["list"] = related["warnings"].pop("unmaintained")
         with self.assertRaisesRegex(SystemExit, "unassessed"):
-          audit.evaluate("src-tauri/Cargo.lock", related, self.policy, date(2026, 10, 17))
+          audit.evaluate("src-tauri/Cargo.lock", related, self.policy, date(2026, 12, 3))
     for lock, kind, version in (
       ("flatpak/tauri-cli.Cargo.lock", "unmaintained", "4.3.5"),
       ("src-tauri/Cargo.lock", "unmaintained", "4.3.3"),
@@ -83,7 +96,7 @@ class AdvisoryPolicyTests(unittest.TestCase):
         changed["warnings"] = {} if kind == "vulnerability" else {kind: [changed_finding]}
         changed["vulnerabilities"]["list"] = [changed_finding] if kind == "vulnerability" else []
         with self.assertRaisesRegex(SystemExit, "unassessed"):
-          audit.evaluate(lock, changed, self.policy, date(2026, 10, 17))
+          audit.evaluate(lock, changed, self.policy, date(2026, 12, 3))
 
   def test_zbus_maintenance_assessment_cannot_outlive_the_short_review_window(self):
     report = copy.deepcopy(self.report)
@@ -91,7 +104,7 @@ class AdvisoryPolicyTests(unittest.TestCase):
     report["warnings"] = {"unmaintained": [{"advisory": {"id": "RUSTSEC-2026-0371"},
       "package": {"name": "zbus_names", "version": "4.3.5"}}]}
     with self.assertRaisesRegex(SystemExit, "expired"):
-      audit.evaluate("src-tauri/Cargo.lock", report, self.policy, date(2026, 12, 1))
+      audit.evaluate("src-tauri/Cargo.lock", report, self.policy, date(2027, 1, 4))
 
   def test_application_assessments_reject_changed_or_missing_exact_lock_binding(self):
     for value in (None, "0" * 64):
