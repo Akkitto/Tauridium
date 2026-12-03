@@ -1726,8 +1726,13 @@ def main() -> int:
   if "--config '{" in justfile or '--config "{' in justfile:
     fail("Tauri inline JSON config is not cross-shell-safe on Windows and must not be used")
   dependabot = read(".github/dependabot.yml")
-  if "package-ecosystem: github-actions" not in dependabot or "interval: weekly" not in dependabot:
-    fail("GitHub Actions dependencies are not covered by Dependabot")
+  updates = dependabot.split("  - package-ecosystem: ")[1:]
+  schedules = {
+    entry.splitlines()[0]: re.findall(r"^\s*interval:\s*(\w+)\s*$", entry, re.MULTILINE)
+    for entry in updates
+  }
+  if len(updates) != 3 or schedules != {ecosystem: ["monthly"] for ecosystem in ("npm", "cargo", "github-actions")}:
+    fail("Dependabot must check npm, Cargo and GitHub Actions versions monthly")
 
   patch_0428 = read("tools/test_patch_0428.py")
   for marker in (
