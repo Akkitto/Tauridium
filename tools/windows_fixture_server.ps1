@@ -3,12 +3,13 @@ function Start-HttpFixtureServer {
   param(
     [Parameter(Mandatory = $true)][string]$Python,
     [Parameter(Mandatory = $true)][string]$Directory,
-    [Parameter(Mandatory = $true)][ValidateRange(1,65535)][int]$Port
+    [ValidateRange(0,65535)][int]$Port = 0
   )
   $Directory = (Resolve-Path -LiteralPath $Directory).Path
   $Info = New-Object Diagnostics.ProcessStartInfo
   $Info.FileName = $Python
-  $Info.Arguments = '-I -u -m http.server {0} --bind 127.0.0.1 --directory "{1}"' -f $Port,$Directory
+  $FixtureScript = Join-Path $PSScriptRoot 'windows_fixture_server.py'
+  $Info.Arguments = '-I -u "{0}" {1}' -f $FixtureScript,$Port
   $Info.WorkingDirectory = $Directory
   $Info.UseShellExecute = $false
   $Info.CreateNoWindow = $true
@@ -20,13 +21,15 @@ function Start-HttpFixtureServer {
   try {
     if (-not $Process.Start()) { throw 'Unable to start the HTTP fixture server.' }
     $Started = $true
-    # Drain both pipes immediately, without PowerShell callbacks/runspaces.
+    # The first stdout line is sent only after the child owns a listening socket.
+    # Drain stderr immediately so network request logs cannot block the server.
     return [PSCustomObject]@{
       Process = $Process
-      Stdout = $Process.StandardOutput.ReadToEndAsync()
+      Ready = $Process.StandardOutput.ReadLineAsync()
       Stderr = $Process.StandardError.ReadToEndAsync()
       Directory = $Directory
-      Port = $Port
+      RequestedPort = $Port
+      Port = 0
       Stopped = $false
     }
   } catch {
@@ -47,6 +50,22 @@ function Wait-HttpFixtureServer {
   do {
     if ($Server.Process.HasExited) {
       throw "HTTP fixture server exited with code $($Server.Process.ExitCode) before becoming ready."
+    }
+    if ($Server.Port -eq 0) {
+      if (-not $Server.Ready.IsCompleted) {
+        Start-Sleep -Milliseconds 100
+        continue
+      }
+      $AnnouncedPort = $Server.Ready.GetAwaiter().GetResult()
+      if ($null -eq $AnnouncedPort -and $Server.Process.WaitForExit(1000)) {
+        throw "HTTP fixture server exited with code $($Server.Process.ExitCode) before becoming ready."
+      }
+      $Port = 0
+      if (-not [int]::TryParse($AnnouncedPort, [ref]$Port) -or
+          $Port -lt 1 -or $Port -gt 65535 -or ($Server.RequestedPort -ne 0 -and $Port -ne $Server.RequestedPort)) {
+        throw 'HTTP fixture server did not announce a valid listening port.'
+      }
+      $Server.Port = $Port
     }
     # This fixture is bound to an IPv4 loopback address. Bypass runner proxy
     # discovery for this request only, including under Windows PowerShell 5.1.
@@ -69,6 +88,10 @@ function Wait-HttpFixtureServer {
     }
     Start-Sleep -Milliseconds 100
   } while ([DateTime]::UtcNow -lt $Deadline)
+  if ($Server.Process.HasExited) {
+    throw "HTTP fixture server exited with code $($Server.Process.ExitCode) before becoming ready."
+  }
+  if ($Server.Port -eq 0) { throw 'Timed out waiting for the HTTP fixture to announce a listening port.' }
   throw "Timed out waiting for the local HTTP fixture server on port $($Server.Port) ($LastConnectionError)."
 }
 
@@ -80,10 +103,10 @@ function Stop-HttpFixtureServer {
       $Server.Process.Kill()
       if (-not $Server.Process.WaitForExit(5000)) { throw 'HTTP fixture server did not stop.' }
     }
-    $Tasks = [Threading.Tasks.Task[]]@($Server.Stdout,$Server.Stderr)
+    $Tasks = [Threading.Tasks.Task[]]@($Server.Ready, $Server.Stderr)
     if (-not [Threading.Tasks.Task]::WaitAll($Tasks,5000)) { throw 'HTTP fixture server output did not close.' }
     $Encoding = New-Object Text.UTF8Encoding($false)
-    [IO.File]::WriteAllText((Join-Path $Server.Directory 'server.log'),$Server.Stdout.GetAwaiter().GetResult(),$Encoding)
+    [IO.File]::WriteAllText((Join-Path $Server.Directory 'server.log'),$Server.Ready.GetAwaiter().GetResult(),$Encoding)
     [IO.File]::WriteAllText((Join-Path $Server.Directory 'server-errors.log'),$Server.Stderr.GetAwaiter().GetResult(),$Encoding)
   } finally {
     $Server.Process.Dispose()
