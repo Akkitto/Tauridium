@@ -29,6 +29,7 @@
   import ServicePicker from "./components/ServicePicker.svelte";
   import ServiceSettingsPanel from "./components/ServiceSettingsPanel.svelte";
   import { onDestroy, onMount, tick } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import SettingsSearch from "./SettingsSearch.svelte";
   import { SETTINGS_TABS, settingsTabLabel, type SettingsTab, type SettingsSearchEntry } from "./lib/settingsSearch";
 
@@ -37,9 +38,11 @@
   import { ownValue, setOwnValue, copyOwnEntry, downloadOverride } from "./lib/settingsMaps";
 
   import { listen } from "@tauri-apps/api/event";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { ServicePreloadQueue } from "./lib/controllers/servicePreload";
   import { PhysicalPosition } from "@tauri-apps/api/dpi";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { prepareServiceMenu, presentServiceMenu, closeServiceMenu } from "./lib/api";
+  import { prepareServiceMenu, presentServiceMenu, closeServiceMenu, requestUnreadSnapshot } from "./lib/api";
   import { ServiceMenuController, captureMenuPointer, type ServiceMenuAction, type ServiceMenuRequest } from "./lib/serviceMenu";
   import { Menu } from "@tauri-apps/api/menu";
   import { accentFg, iconSrc, filterRecipes, snapIconSize, recipeIdFromName, recipeSourceLabel, normalizeWebsiteUrl, websiteName, looksLikeWebsite, orderedBySavedIds, orderWorkspacesForQuickSwitch, resolveStartupWorkspaceId, resolveStartupSidebarCollapsed, reorderVisibleSubset, reorderVisibleSubsetAt, reorderVisibleGroupAt, contiguousIdRange, type ReorderPlacement, serviceLabel, backupTimestamp, COLLAPSED_SIDEBAR_WIDTH_PX, DEFAULT_KEYBINDINGS, bindingStrokes, keyStrokeFromEvent, normalizeServiceZoomPercent, paged, duplicateServiceName, shortcutConflicts, stepServiceZoomPercent, sameDownloadPreference, type KeybindingAction } from "./lib/ui";
@@ -52,7 +55,7 @@
   function confirmAsk(message: string): Promise<boolean> {
     return ask(message, { title: "Tauridium", kind: "warning" });
   }
-  import { getServices, getWorkspaces, logout, showService, preloadService, closeService, closeServices, hideServices, setServiceFlags, updateService, createService, createCustomWebsiteService, deleteService, clearServiceCache, getServiceIcon, copyServiceIconCache, clearSandbox, listRecipes, getRecipeStorageInfo, saveCustomRecipe, importCustomRecipe, updateWorkspace, deleteWorkspace, getAppSettings, getWindowChrome, getDistributionInfo, setAppSettings, setServiceOrder, setWorkspaceOrder, syncServicesMenu, setSidebarWidth, setPresentationTitles, exportPortableBundle, exportServiceBundle, getAppMetadata, openExternalUrl, reloadTauridium, showServiceToastOverlay, setServiceZoom, toggleDeveloperTools, type MeUser, type Service, type Workspace, type RecipePreview, type RecipeDraft, type RecipeStorageInfo, type AppSettings, type DistributionInfo, type SandboxDefinition, type PortablePayload, type AppMetadata, type DownloadPreferenceOverride } from "./lib/api";
+  import { getServices, getWorkspaces, logout, showService, preloadService, reloadInactiveService, closeService, hibernateService, closeServices, hideServices, setServiceFlags, updateService, createService, createCustomWebsiteService, deleteService, clearServiceCache, getServiceIcon, copyServiceIconCache, clearSandbox, listRecipes, getRecipeStorageInfo, saveCustomRecipe, importCustomRecipe, updateWorkspace, deleteWorkspace, getAppSettings, getWindowChrome, getDistributionInfo, setAppSettings, setServiceOrder, setWorkspaceOrder, syncServicesMenu, setSidebarWidth, setPresentationTitles, exportPortableBundle, exportServiceBundle, getAppMetadata, openExternalUrl, reloadTauridium, showServiceToastOverlay, setServiceZoom, setServiceSuspension, toggleDeveloperTools, type MeUser, type Service, type Workspace, type RecipePreview, type RecipeDraft, type RecipeStorageInfo, type AppSettings, type DistributionInfo, type SandboxDefinition, type PortablePayload, type AppMetadata, type DownloadPreferenceOverride } from "./lib/api";
 
     const auth = createAuthController({
     get error() { return error; },
@@ -70,15 +73,26 @@
 
   let me = $state<MeUser | null>(null);
   let services = $state<Service[]>([]);
+  const servicesById = $derived(new Map(services.map((service) => [service.id, service])));
   let workspaces = $state<Workspace[]>([]);
   let activeId = $state<string | null>(null);
-  let unreadMap = $state<Record<string, number>>({});
+  const unreadMap = new SvelteMap<string, number>();
+  let unlistenUnread: (() => void) | undefined;
+
+  function refreshUnreadCounts(reset: boolean) {
+    requestUnreadSnapshot(reset).catch((error) => console.error("Unable to request unread counts", error));
+  }
+
+  function catchUpWithUnreadCounts() {
+    if (unlistenUnread && document.visibilityState === "visible") refreshUnreadCounts(false);
+  }
   let failedIcons = $state<Set<string>>(new Set());
   let failedWorkspaceIcons = $state<Set<string>>(new Set());
   let serviceIcons = $state<Record<string, string>>({});
   let iconFetchAttempted = new Set<string>();
   // Per-service loading state emitted by the backend through on_page_load.
   let statusMap = $state<Record<string, "loading" | "ready">>({});
+  let lifecycleStatus = $state<Record<string, "waiting" | "running" | "protected" | "suspended" | "hibernated">>({});
   // Error opening the active service (showService rejected it: broken recipe, invalid URL, etc.).
   let serviceLoadError = $state<string | null>(null);
   // Reorder services with drag and drop.
@@ -200,6 +214,8 @@
         : "Enable download completion toasts to configure notification details.";
     }
     if (!destination) return "This setting is not currently available. Choose its Settings tab to review the available options.";
+    const details = destination.closest("details");
+    if (details) details.open = true;
     settingsSearchHighlight = destination;
     destination.setAttribute("data-settings-search-highlight", "true");
     // Focus never clicks an action button or changes a preference. This also prevents
@@ -321,7 +337,23 @@
   let hibernated = $state<Set<string>>(new Set());
   const hibTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const serviceZoomOperations = new Map<string, Promise<void>>();
-  let preloadGeneration = 0; // Invalidates older delayed preload chains without races.
+  const preloadQueue = new ServicePreloadQueue(preloadCandidate, (error) => {
+    console.error("Unable to preload a service", error);
+  });
+  let unlistenPreloadExposure: (() => void) | undefined;
+  let preloadExposureRevision = 0;
+
+  async function refreshPreloadExposure() {
+    const revision = ++preloadExposureRevision;
+    const main = getCurrentWindow();
+    try {
+      const [visible, minimized] = await Promise.all([main.isVisible(), main.isMinimized()]);
+      if (revision === preloadExposureRevision) preloadQueue.setExposed(visible && !minimized);
+    } catch (error) {
+      if (revision === preloadExposureRevision) preloadQueue.setExposed(false);
+      console.error("Unable to read main window visibility for service preloading", error);
+    }
+  }
 
   // Add service / local recipe management.
 
@@ -550,7 +582,13 @@
 
   onDestroy(() => {
     auth.cancelReconnect();
+    cancelPreloading();
+    for (const id of hibTimers.keys()) clearHibTimer(id);
+    unlistenPreloadExposure?.();
+    document.removeEventListener("visibilitychange", refreshPreloadExposure);
     unlistenDownloadToastGeometry?.();
+    unlistenUnread?.();
+    document.removeEventListener("visibilitychange", catchUpWithUnreadCounts);
     unlistenServiceMenuAction?.();
     unlistenServiceMenuClosed?.();
     closeServiceContextMenu();
@@ -591,9 +629,25 @@
     darkMq?.addEventListener("change", () => {
       if (appSettings.theme === "system") applyTheme();
     });
-    listen<Record<string, number>>("unread", (e) => {
-      unreadMap = e.payload;
+    unlistenUnread = await listen<{ reset: boolean; counts: Record<string, number> }>("unread", ({ payload }) => {
+      if (payload.reset) unreadMap.clear();
+      for (const [id, count] of Object.entries(payload.counts)) {
+        if (count > 0) unreadMap.set(id, count);
+        else unreadMap.delete(id);
+      }
     });
+    document.addEventListener("visibilitychange", catchUpWithUnreadCounts);
+    refreshUnreadCounts(true);
+    try {
+      unlistenPreloadExposure = await listen<boolean>("service-preload-exposure", ({ payload }) => {
+        preloadExposureRevision++;
+        preloadQueue.setExposed(payload);
+      });
+    } catch (error) {
+      console.error("Unable to subscribe to main window visibility", error);
+    }
+    document.addEventListener("visibilitychange", refreshPreloadExposure);
+    void refreshPreloadExposure();
     listen<{ id: string; status: "loading" | "ready" }>("svc-status", (e) => {
       statusMap = { ...statusMap, [e.payload.id]: e.payload.status };
       if (e.payload.status === "ready") {
@@ -608,6 +662,18 @@
         if (e.payload.id === activeId) serviceLoadError = null;
       }
     });
+    if (osKind === "win") {
+      listen<{ id: string; status: (typeof lifecycleStatus)[string] }>("service-lifecycle", ({ payload }) => {
+        const { id, status } = payload;
+        if (!me || !servicesById.get(id) || (status === "hibernated" && activeId === id && view === "service")) return;
+        lifecycleStatus = { ...lifecycleStatus, [id]: status };
+        if (status === "hibernated") {
+          hibernated = new Set(hibernated).add(id);
+          const { [id]: _, ...rest } = statusMap;
+          statusMap = rest;
+        }
+      });
+    }
     // Native Services menu events use stable IDs so filtering/workspace changes cannot
     // make a numbered menu item select the wrong service.
     listen<string>("select-service-id", (e) => {
@@ -809,6 +875,21 @@
     return queueServiceZoom(service, (current) => stepServiceZoomPercent(current, -1));
   }
 
+  let serviceSuspensionBusy = $state(false);
+
+  async function saveServiceSuspension(service: Service, idleSeconds: number | null) {
+    if (serviceSuspensionBusy) return;
+    serviceSuspensionBusy = true;
+    try {
+      appSettings = await setServiceSuspension(service, idleSeconds);
+      showServiceSettingsSaved(service.id);
+    } catch (err) {
+      error = `Unable to update service suspension: ${err}`;
+    } finally {
+      serviceSuspensionBusy = false;
+    }
+  }
+
   function resetServiceZoom(service: Service): Promise<void> {
     return queueServiceZoom(service, () => 100);
   }
@@ -990,12 +1071,16 @@
     report = false,
     preferWebsiteIcon = service.useFavicon === true,
   ) {
-    const attemptKey = `${service.id}:${preferWebsiteIcon ? "website" : "default"}`;
-    if (!force && iconFetchAttempted.has(attemptKey)) return;
+    const iconKey = `${service.id}:${preferWebsiteIcon ? "website" : "default"}`;
+    // A cache-only miss must not suppress discovery if the user later enables it.
+    const cacheOnly = !force && (appSettings.performanceMode === "performance" || !appSettings.fetchMissingServiceIcons);
+    const attemptKey = cacheOnly ? `${iconKey}:cache` : iconKey;
+    if (!force && (iconFetchAttempted.has(attemptKey) || (preferWebsiteIcon && ownValue(serviceIcons, service.id)))) return;
     iconFetchAttempted.add(attemptKey);
     try {
       const icon = await getServiceIcon(service, force, preferWebsiteIcon);
       if (icon) {
+        if (!force && ownValue(serviceIcons, service.id)) return;
         serviceIcons = { ...serviceIcons, [service.id]: icon };
         const next = new Set(failedIcons);
         next.delete(service.id);
@@ -1010,7 +1095,6 @@
   }
 
   function hydrateServiceIcons() {
-    if (!appSettings.fetchMissingServiceIcons) return;
     for (const service of services) {
       if (service.useFavicon === true) void loadServiceIcon(service);
     }
@@ -1018,7 +1102,7 @@
 
   function markIconFailed(service: Service) {
     failedIcons = new Set(failedIcons).add(service.id);
-    if (appSettings.fetchMissingServiceIcons && service.useFavicon === true) {
+    if (service.useFavicon === true) {
       void loadServiceIcon(service, false, false, true);
     }
   }
@@ -1213,32 +1297,23 @@
     hydrateServiceIcons();
   }
 
-  // Gradually preload other active services in off-screen webviews,
-  // making later switches nearly instantaneous. Skip services destined for
-  // hibernation because they would be unloaded, and respect the setting.
+  function preloadCandidate(id: string) {
+    const service = servicesById.get(id);
+    if (
+      !me || !appSettings.preloadServices || appSettings.performanceMode === "performance" ||
+      !service || service.isEnabled === false || id === activeId || ownValue(statusMap, id) ||
+      hibernated.has(id) || (osKind !== "win" && appSettings.hibernationTimer > 0 && service.isHibernationEnabled === true)
+    ) return undefined;
+    return preloadService(service);
+  }
+
   function cancelPreloading() {
-    preloadGeneration += 1;
+    preloadQueue.replace([]);
   }
 
   function preloadRest(firstId: string | undefined) {
-    if (!appSettings.preloadServices) return;
-    const generation = ++preloadGeneration;
-    const list = sorted.filter(
-      (s) =>
-        s.isEnabled !== false &&
-        s.id !== firstId &&
-        !(appSettings.hibernationTimer > 0 && s.isHibernationEnabled === true),
-    );
-    let i = 0;
-    const step = () => {
-      if (generation !== preloadGeneration) return; // Stop stale chains after logout/settings changes.
-      const s = list[i++];
-      if (!s) return;
-      preloadService(s)
-        .catch(() => {})
-        .finally(() => setTimeout(step, 700));
-    };
-    setTimeout(step, 1500); // Let the active service load first.
+    if (appSettings.performanceMode === "performance" || !appSettings.preloadServices) return;
+    preloadQueue.replace(sorted.filter((service) => service.id !== firstId).map((service) => service.id));
   }
 
   // Start a reconnection loop that calls attempt every RECONNECT_SECS.
@@ -1261,6 +1336,7 @@
   // Schedule hibernation for an eligible inactive service.
   function scheduleHibernation(sid: string) {
     clearHibTimer(sid);
+    if (osKind === "win") return;
     const secs = appSettings.hibernationTimer;
     const svc = services.find((s) => s.id === sid);
     if (!secs || secs <= 0 || svc?.isHibernationEnabled !== true) return;
@@ -1269,8 +1345,9 @@
       setTimeout(() => {
         hibTimers.delete(sid);
         if (activeId === sid) return; // It became active again in the meantime.
-        closeService(sid)
-          .then(() => {
+        hibernateService(sid)
+          .then((closed) => {
+            if (!closed || activeId === sid || !servicesById.get(sid) || !me) return;
             hibernated = new Set(hibernated).add(sid);
             // The webview was destroyed, so its status is stale (show spinner on wake).
             const { [sid]: _, ...rest } = statusMap;
@@ -1283,6 +1360,7 @@
 
   function reconcileHibernationTimers() {
     for (const id of [...hibTimers.keys()]) clearHibTimer(id);
+    if (osKind === "win") return;
     if (!(appSettings.hibernationTimer > 0)) {
       // With hibernation disabled, there must be no delayed close left from an older setting.
       hibernated = new Set();
@@ -1312,6 +1390,8 @@
     activeId = s.id;
     clearHibTimer(s.id);
     if (hibernated.has(s.id)) {
+      const { [s.id]: _, ...remainingStatus } = lifecycleStatus;
+      lifecycleStatus = remainingStatus;
       const next = new Set(hibernated);
       next.delete(s.id);
       hibernated = next;
@@ -1716,7 +1796,10 @@
       const { [service.id]: _, ...rest } = statusMap;
       statusMap = rest;
       if (activeId === service.id) selectService(service);
-      else await preloadService(service);
+      else {
+        await reloadInactiveService(service);
+        if (activeId !== service.id) scheduleHibernation(service.id);
+      }
     } catch (err) {
       pendingReloadToasts.delete(service.id);
       error = `Unable to reload ${serviceLabel(service)}: ${err}`;
@@ -1735,6 +1818,7 @@
     for (const service of preferred) {
       iconFetchAttempted.delete(`${service.id}:default`);
       iconFetchAttempted.delete(`${service.id}:website`);
+      iconFetchAttempted.delete(`${service.id}:website:cache`);
       try {
         const icon = await getServiceIcon(service, true, true);
         if (icon) {
@@ -1763,7 +1847,8 @@
         Object.hasOwn(appSettings.serviceShortcutCaptureOverrides, s.id) ||
         ownValue(appSettings.serviceDownloadSettings, s.id) ||
         ownValue(appSettings.serviceIconInversions, s.id) === true ||
-        ownValue(appSettings.serviceZoomLevels, s.id)
+        ownValue(appSettings.serviceZoomLevels, s.id) ||
+        ownValue(appSettings.serviceWebviewSuspension, s.id)
       ) {
         const serviceSandboxes = { ...appSettings.serviceSandboxes };
         const serviceCustomUrlTemplates = { ...appSettings.serviceCustomUrlTemplates };
@@ -1777,6 +1862,8 @@
         delete serviceDownloadSettings[s.id];
         delete serviceIconInversions[s.id];
         delete serviceZoomLevels[s.id];
+        const serviceWebviewSuspension = { ...appSettings.serviceWebviewSuspension };
+        delete serviceWebviewSuspension[s.id];
         appSettings = await setAppSettings({
           serviceSandboxes,
           serviceCustomUrlTemplates,
@@ -1784,6 +1871,7 @@
           serviceDownloadSettings,
           serviceIconInversions,
           serviceZoomLevels,
+          serviceWebviewSuspension,
         });
       }
       await reconcileSavedOrders();
@@ -1998,7 +2086,7 @@
     await refreshNativeServicesMenu();
     await Promise.all(services.map((service) => setServiceFlags(service).catch(() => {})));
     if (created) {
-      if (created.useFavicon === true && appSettings.fetchMissingServiceIcons) void loadServiceIcon(created);
+      if (created.useFavicon === true) void loadServiceIcon(created);
       selectService(created);
     } else view = "service";
   }
@@ -2322,15 +2410,21 @@
       if (key === "keybindings" || key === "captureServiceShortcuts") {
         if (key === "keybindings") await refreshNativeServicesMenu();
         const restore = view === "service" ? activeService : null;
+        cancelPreloading();
         await closeServices();
         statusMap = {};
+        lifecycleStatus = {};
         if (restore && restore.isEnabled !== false) selectService(restore);
         preloadRest(restore?.id);
       }
-      if (key === "preloadServices") {
-        if (value === true) preloadRest(activeId ?? undefined);
-        else cancelPreloading();
+      if (key === "preloadServices" || key === "performanceMode") {
+        if (appSettings.preloadServices && appSettings.performanceMode !== "performance") {
+          preloadRest(activeId ?? undefined);
+        } else {
+          cancelPreloading();
+        }
       }
+      if (key === "performanceMode" || key === "fetchMissingServiceIcons") hydrateServiceIcons();
       if (key === "hibernationTimer") reconcileHibernationTimers();
     } catch (err) {
       error = `Setting was saved, but Tauridium could not fully apply it immediately: ${err}`;
@@ -2817,6 +2911,8 @@
     hibernated = new Set();
     auth.stopReconnect();
     await closeServices();
+    statusMap = {};
+    lifecycleStatus = {};
     let cleanupError: string | null = null;
     try { await logout(); } catch (e) { cleanupError = String(e); }
     me = null;
@@ -2894,6 +2990,9 @@
         {sandboxAssignmentBusy}
         {saveServiceDownloadOverride}
         {saveServiceIconInversion}
+        {saveServiceSuspension}
+        {serviceSuspensionBusy}
+        lifecycleStatus={ownValue(lifecycleStatus, serviceEditor.settingsSvc.id)}
         {saveTrackingException}
         {serviceDownloadOverride}
         {serviceIconInverted}
@@ -2970,6 +3069,7 @@
               />
             {:else if settingsTab === "services"}
               <SettingsServices
+                {osKind}
                 {MANAGED_SERVICE_PAGE_SIZE}
                 bind:appSettings
                 {clearServiceExportSelection}

@@ -72,6 +72,8 @@ mod tests {
         ] {
             for command in [
                 "get_app_metadata",
+                "request_unread_snapshot",
+                "set_service_suspension",
                 "get_support_information",
                 "copy_support_information",
                 "clear_service_cache",

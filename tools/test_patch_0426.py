@@ -39,7 +39,8 @@ class Patch0426Tests(unittest.TestCase):
   def test_sidebar_unread_badge_respects_persisted_service_badge_preference(self) -> None:
     row = read_frontend_file(ROOT, "src/components/ServiceRow.svelte")
     self.assertIn("service.isBadgeEnabled !== false", row)
-    self.assertIn('(ownValue(unreadMap, service.id) ?? 0) > 0', row)
+    self.assertIn('unreadMap.get(service.id) ?? 0', row)
+    self.assertIn('unread > 0', row)
     self.assertIn('label={"Unread badge"}', APP)
     self.assertIn("isBadgeEnabled: s.isBadgeEnabled", APP)
 

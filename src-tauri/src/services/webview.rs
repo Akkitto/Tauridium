@@ -6,11 +6,14 @@ use super::storage::storage_identifier;
 use crate::browser_privacy;
 use crate::local_profile::validate_recipe_id;
 
+use super::badges::BadgeView;
+use super::creation::Creation;
 use super::downloads::{
     ask_download_destination, download_filename, effective_download_directory,
     effective_download_preferences, sanitize_download_filename, suggested_download_filename,
     unique_download_path,
 };
+use super::lifecycle::{automatic_preload_blocked, PreloadOutcome};
 use super::navigation::{
     recipe_config, recipe_runtime_allowed, resolve_url, service_custom_url_template_values,
 };
@@ -29,7 +32,7 @@ use crate::{
     API_UA, HTTP,
 };
 use serde_json::Value;
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 use tauri::webview::DownloadEvent;
 use tauri::webview::NewWindowFeatures;
 use tauri::webview::NewWindowResponse;
@@ -113,7 +116,7 @@ pub(super) struct DarkOpts {
 }
 
 // Dark-mode settings received from the frontend (via showService/preloadService).
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 pub(super) struct DarkSettings {
     enabled: bool,
     brightness: Option<i64>,
@@ -142,22 +145,7 @@ fn dark_reader_init(o: DarkOpts) -> String {
     )
 }
 
-const RECIPE_PREAMBLE: &str = r#"(function(){
-  function startRecipe(){
-  try {
-    var module = { exports: {} };
-    var exports = module.exports;
-    var __dirname = '';
-    function require(m){ if(m==='path') return { join: function(){ return Array.prototype.slice.call(arguments).join('/'); } }; return {}; }
-    var Ferdium = {
-      setBadge: function(direct, indirect){ window.__pakeSetBadge(direct, indirect); },
-      safeParseInt: function(v){ var n=parseInt(v,10); return isNaN(n)?0:n; },
-      injectCSS: function(){}, injectJSUnsafe: function(){},
-      setDialogTitle: function(){}, handleDarkMode: function(){},
-      loop: function(cb){ try{cb();}catch(e){} setInterval(function(){ try{cb();}catch(e){} }, 1000); }
-    };
-    window.Ferdium = Ferdium;
-"#;
+const RECIPE_PREAMBLE: &str = include_str!("../recipe_preamble.js");
 const RECIPE_SUFFIX: &str = r#"
     if (typeof module.exports === 'function') module.exports(Ferdium, {});
   } catch(e){ console.warn('[pakeFerdium] recipe runtime error', e); }
@@ -171,12 +159,16 @@ const RECIPE_SUFFIX: &str = r#"
 })();"#;
 
 // Retrieve and cache a recipe's webview.js; return None if it has none.
-async fn recipe_webview_js(app: &AppHandle, app_data: &Path, recipe_id: &str) -> Option<String> {
+async fn recipe_webview_js(
+    app: &AppHandle,
+    app_data: &Path,
+    recipe_id: &str,
+) -> Option<(String, bool)> {
     if validate_recipe_id(recipe_id).is_err() {
         return None;
     }
     if let Some(local) = recipes::local_webview_js(app, recipe_id) {
-        return Some(local);
+        return Some((local, false));
     }
     if recipes::local_recipe_config(app, recipe_id)
         .ok()
@@ -245,7 +237,8 @@ const IPC_SHIM_JS: &str = r#"(function(){
         if (window.__pakeNotifQueue.length >= 8) window.__pakeNotifQueue.shift();
         window.__pakeNotifQueue.push({
           title: String(title == null ? '' : title).slice(0, 160),
-          body: String(options.body == null ? '' : options.body).slice(0, 1024)
+          body: String(options.body == null ? '' : options.body).slice(0, 1024),
+          queuedAt: Date.now()
         });
       } catch(e){}
       this.title = title; this.body = options.body;
@@ -377,7 +370,12 @@ pub(super) async fn create_service_webview(
     dark: Option<DarkOpts>,
     pos: LogicalPosition<f64>,
     size: LogicalSize<f64>,
-) -> Result<(), String> {
+    creation: &Creation,
+    automatic: bool,
+) -> Result<PreloadOutcome, String> {
+    if let Some(outcome) = creation_blocked(state, win, service_id, creation, automatic) {
+        return Ok(outcome);
+    }
     let cfg = recipe_config(win.app_handle(), app_data, recipe_id).await?;
     let template_values =
         service_custom_url_template_values(&state.settings.lock().unwrap(), service_id);
@@ -395,11 +393,24 @@ pub(super) async fn create_service_webview(
     let runtime = if recipe_runtime_allowed(&cfg, team, &url) {
         recipe_webview_js(win.app_handle(), app_data, recipe_id)
             .await
-            .map(|js| format!("{RECIPE_PREAMBLE}{js}{RECIPE_SUFFIX}"))
+            .map(|(js, scoped)| (format!("{RECIPE_PREAMBLE}{js}{RECIPE_SUFFIX}"), scoped))
     } else {
         None
     };
+    if let Some(outcome) = creation_blocked(state, win, service_id, creation, automatic) {
+        return Ok(outcome);
+    }
     let label = format!("svc-{service_id}");
+    #[cfg(windows)]
+    let suspension = super::suspension::windows::preference_for(state, service_id, recipe_id, &url);
+    #[cfg(windows)]
+    let initial_url = if suspension.is_some() {
+        Url::parse("about:blank").expect("known bootstrap URL")
+    } else {
+        url.clone()
+    };
+    #[cfg(not(windows))]
+    let initial_url = url;
 
     // User agent precedence: per-service override, global setting, Google compatibility UA,
     // then the platform default. On Windows, leave the UA unset so WebView2 reports its native
@@ -449,7 +460,7 @@ pub(super) async fn create_service_webview(
     let shortcut_nonce_for_navigation = service_shortcut_nonce.clone();
     let new_window_app = win.app_handle().clone();
     let new_window_label = label.clone();
-    let mut builder = WebviewBuilder::new(label, WebviewUrl::External(url))
+    let mut builder = WebviewBuilder::new(label, WebviewUrl::External(initial_url))
         // Service pages must receive native HTML5 file drops (including File objects).
         // Tauri's default handler intercepts them and disables WebView2 external drops;
         // the main shell's dragDropEnabled setting does not apply to these child views.
@@ -469,6 +480,7 @@ pub(super) async fn create_service_webview(
             false
         })
         .initialization_script(include_str!("../service_badges.js"))
+        .initialization_script(include_str!("../service_badge_poll.js"))
         .initialization_script(IPC_SHIM_JS)
         .initialization_script(REMOTE_TAURI_COMPAT_JS)
         // Prevent duplicated keystrokes caused by duplicate native WKWebView `textInput` events (see Discord search).
@@ -523,24 +535,41 @@ pub(super) async fn create_service_webview(
     if let Some(script) = service_shortcut_bridge {
         builder = builder.initialization_script(script);
     }
-    // Emit loading state to the shell (spinner transitions from loading to ready).
-    // Preloaded/inactive services remain visible off-screen instead of being hidden. Browser
-    // engines may throttle hidden documents; Tauridium hibernation is a separate, explicit
-    // close operation controlled by the global timer and the per-service opt-in.
+    // Ignore page events from a webview invalidated while it was being created.
+    #[cfg(windows)]
+    if suspension.is_some() {
+        builder = builder.initialization_script(super::suspension::windows::DOCUMENT_GUARD);
+    }
     let sid_evt = service_id.to_string();
+    let badge_view = Arc::new(BadgeView::new(
+        runtime.is_some(),
+        runtime.as_ref().is_none_or(|(_, scoped)| *scoped),
+    ));
+    #[cfg(windows)]
+    badge_view.set_lifecycle_managed(suspension.is_some());
+    let page_badges = Arc::clone(&badge_view);
+    let page_creation = creation.clone();
+    #[cfg(windows)]
+    let observes_suspension = suspension.is_some();
     builder = builder.on_page_load(move |wv, payload| {
+        if !page_creation.is_current() {
+            return;
+        }
+        #[cfg(windows)]
+        if observes_suspension && payload.url().as_str() == "about:blank" {
+            return;
+        }
         let status = match payload.event() {
-            PageLoadEvent::Started => "loading",
-            PageLoadEvent::Finished => {
-                wv.app_handle()
-                    .state::<AppState>()
-                    .preloading
-                    .lock()
-                    .unwrap()
-                    .remove(&sid_evt);
-                "ready"
+            PageLoadEvent::Started => {
+                page_badges.navigate(payload.url());
+                "loading"
             }
+            PageLoadEvent::Finished => "ready",
         };
+        wv.app_handle()
+            .state::<AppState>()
+            .badges
+            .refresh_view(&sid_evt, Some(&page_badges));
         let _ = wv.app_handle().emit(
             "svc-status",
             serde_json::json!({ "id": sid_evt.as_str(), "status": status }),
@@ -636,7 +665,7 @@ pub(super) async fn create_service_webview(
     if is_google_host(&host) && !is_google_auth_host(&host) {
         builder = builder.initialization_script(GOOGLE_AUTH_COMPAT_JS);
     }
-    if let Some(rt) = runtime {
+    if let Some((rt, _)) = runtime {
         builder =
             builder.initialization_script(ipc_security::bind_recipe_script(&rt, &recipe_origin));
     }
@@ -644,11 +673,25 @@ pub(super) async fn create_service_webview(
     if let Some(o) = dark {
         builder = builder.initialization_script(dark_reader_init(o));
     }
+    // Recheck after recipe I/O and immediately before submitting native creation.
+    if let Some(outcome) = creation_blocked(state, win, service_id, creation, automatic) {
+        return Ok(outcome);
+    }
     let webview = win
         .add_child(builder, pos, size)
         .map_err(|e| format!("Failed to create service webview: {e}"))?;
+    #[cfg(windows)]
+    if super::lifecycle::hide_inactive_on_windows(state) || suspension.is_some() {
+        if let Err(error) = webview.hide() {
+            let _ = webview.close();
+            return Err(format!("Unable to hide the new service webview: {error}"));
+        }
+    }
     #[cfg(target_os = "linux")]
-    service_menu::watch_input(&webview)?;
+    if let Err(error) = service_menu::watch_input(&webview) {
+        let _ = webview.close();
+        return Err(error);
+    }
     let zoom_percent = effective_service_zoom_percent(&state.settings.lock().unwrap(), service_id);
     if zoom_percent != SERVICE_ZOOM_DEFAULT_PERCENT {
         if let Err(error) = webview.set_zoom(f64::from(zoom_percent) / 100.0) {
@@ -658,8 +701,58 @@ pub(super) async fn create_service_webview(
             ));
         }
     }
-    state.created.lock().unwrap().insert(service_id.to_string());
+    if !creation.commit(|| {
+        state
+            .badges
+            .register(service_id, Arc::clone(&badge_view), webview.clone());
+        state.created.lock().unwrap().insert(service_id.to_string());
+        #[cfg(windows)]
+        state.hibernated.lock().unwrap().remove(service_id);
+    }) {
+        let _ = webview.close();
+        return Ok(PreloadOutcome::Complete);
+    }
+    #[cfg(windows)]
+    super::suspension::windows::emit_status(win.app_handle(), service_id, "waiting");
+    #[cfg(windows)]
+    if let Some(preference) = suspension {
+        if super::suspension::windows::install(
+            &webview,
+            service_id,
+            preference,
+            url.clone(),
+            Arc::clone(&badge_view),
+            creation.clone(),
+        )
+        .is_err()
+        {
+            badge_view.set_lifecycle_managed(false);
+            // Preserve availability when the platform callback cannot be scheduled.
+            if let Err(error) = webview.navigate(url) {
+                state.badges.remove([service_id]);
+                state.created.lock().unwrap().remove(service_id);
+                let _ = webview.close();
+                return Err(format!("Unable to start the service: {error}"));
+            }
+        }
+    }
     download_toast::restack(win.app_handle());
     service_menu::restack(win.app_handle());
-    Ok(())
+    Ok(PreloadOutcome::Complete)
+}
+
+fn creation_blocked(
+    state: &AppState,
+    window: &tauri::Window,
+    service_id: &str,
+    creation: &Creation,
+    automatic: bool,
+) -> Option<PreloadOutcome> {
+    if !creation.is_current() {
+        return Some(PreloadOutcome::Complete);
+    }
+    if automatic {
+        return automatic_preload_blocked(state, window, service_id);
+    }
+    None
 }

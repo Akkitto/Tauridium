@@ -200,6 +200,18 @@ public static class ChromeNative {
     input.Data.Keyboard.Flags=flags;
     return input;
   }
+  public static void ToggleSettingsCheckbox(IntPtr owner) {
+    if (GetForegroundWindow()!=owner) throw new InvalidOperationException("Refusing to type into a background test window.");
+    const uint keyUp=2;
+    Input spaceUp=KeyInput(0x20,0,keyUp);
+    Input[] input={KeyInput(0x10,0,keyUp),KeyInput(0x12,0,keyUp),KeyInput(0x11,0,keyUp),KeyInput(0x20,0,0),spaceUp};
+    LastInputCount=SendInput((uint)input.Length,input,Marshal.SizeOf(typeof(Input)));
+    LastInputError=Marshal.GetLastWin32Error();
+    if (LastInputCount!=(uint)input.Length) {
+      SendInput(1,new Input[]{spaceUp},Marshal.SizeOf(typeof(Input)));
+      throw new InvalidOperationException("Native checkbox Space input was blocked.");
+    }
+  }
   public static void SettingsSearchText(IntPtr owner,string value) {
     if (GetForegroundWindow()!=owner) throw new InvalidOperationException("Refusing to type into a background test window.");
     const uint keyUp=2, unicode=4;
@@ -527,7 +539,21 @@ function Open-Advanced {
     $Control=Find-Control 'Collapse sidebar' ([Windows.Automation.ControlType]::Button)
     $Control -and $Control.Current.HasKeyboardFocus
   } 'main shell keyboard focus'
-  [ChromeNative]::SettingsShortcut($script:Window)
+  # Verify the real shortcut's result. Retry a missed chord after restore
+  # once, while Settings is still closed.
+  $Shortcut=@{ Attempts=0; SentAt=[DateTime]::MinValue }
+  Wait-For {
+    $Search=Find-Control 'Search settings'
+    if ($Search -and -not $Search.Current.IsOffscreen) { return $true }
+    if ($Shortcut.Attempts -ge 2 -or ([DateTime]::UtcNow-$Shortcut.SentAt).TotalSeconds -lt 4) { return $false }
+    $Control=Find-Control 'Collapse sidebar' ([Windows.Automation.ControlType]::Button)
+    if ($Control -and $Control.Current.HasKeyboardFocus -and [ChromeNative]::GetForegroundWindow() -eq $script:Window) {
+      [ChromeNative]::SettingsShortcut($script:Window)
+      $Shortcut.Attempts++
+      $Shortcut.SentAt=[DateTime]::UtcNow
+    }
+    return $false
+  } 'Settings opens with the native keyboard shortcut'
   Invoke-Control 'Advanced'
   Wait-For { $null -ne (Find-Control 'Unified title bar' ([Windows.Automation.ControlType]::CheckBox)) } 'title-bar setting'
 }
@@ -713,9 +739,11 @@ function Toggle-Chrome([bool]$Enabled) {
   } 'current title-bar checkbox state'
   # Exercise the user's keyboard action and confirm the UI transition before
   # checking durable storage independently.
-  (Find-Control 'Unified title bar' ([Windows.Automation.ControlType]::CheckBox)).SetFocus()
-  Wait-For { [Windows.Automation.AutomationElement]::FocusedElement.Current.Name -eq 'Unified title bar' } 'focused title-bar checkbox'
-  [Windows.Forms.SendKeys]::SendWait(' ')
+  Activate-Tauridium
+  $Control = Find-Control 'Unified title bar' ([Windows.Automation.ControlType]::CheckBox)
+  $Control.SetFocus()
+  Wait-For { Test-ControlFocus $Control } 'focused title-bar checkbox'
+  [ChromeNative]::ToggleSettingsCheckbox($script:Window)
   Wait-For {
     (Find-Control 'Unified title bar' ([Windows.Automation.ControlType]::CheckBox)).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq $Expected
   } 'changed title-bar checkbox state'
@@ -765,10 +793,13 @@ function Open-Service-Menu {
 }
 function Test-Service-Pixel([int]$X,[int]$Y) {
   $Point=New-Object ChromeNative+Point; $Point.X=$X; $Point.Y=$Y
-  if (-not [ChromeNative]::OwnsPoint($script:Window,$Point)) { throw 'Refusing to read pixels outside the test window.' }
+  # A covering host window is an unavailable sample. Neither color assertion
+  # can succeed until this point is actually owned by the fixture.
+  if (-not [ChromeNative]::OwnsPoint($script:Window,$Point)) { return $null }
   $Bitmap=New-Object Drawing.Bitmap(1,1); $Graphics=[Drawing.Graphics]::FromImage($Bitmap)
   try {
     $Graphics.CopyFromScreen($X,$Y,0,0,$Bitmap.Size)
+    if (-not [ChromeNative]::OwnsPoint($script:Window,$Point)) { return $null }
     $Pixel=$Bitmap.GetPixel(0,0)
     $script:LastServicePixel=('x={0}; y={1}; RGB={2},{3},{4}' -f $X,$Y,$Pixel.R,$Pixel.G,$Pixel.B)
     return $Pixel.R -lt 80 -and $Pixel.G -gt 180 -and $Pixel.B -gt 100 -and $Pixel.B -lt 210
@@ -815,7 +846,7 @@ function Test-Service-Menus {
       } while ([DateTime]::UtcNow -lt $CancelledDeadline)
       Check $true "$Mode clicking the native service cancels a cold menu opening"
       Open-Service-Menu
-      foreach ($Name in @('Settings','Reload','Zoom in (110%)','Zoom out (90%)','Reset zoom (100%)','Duplicate','Disable')) {
+      foreach ($Name in @('Settings','Reload','Zoom in (110%)','Zoom out (90%)','Duplicate','Disable')) {
         Wait-For { $null -ne (Visible-Service-Item $Name) } "visible styled row $Name"
       }
       $Zoom=(Visible-Service-Item 'Zoom in (110%)').Current.BoundingRectangle
@@ -827,9 +858,14 @@ function Test-Service-Menus {
       Write-Host ('Synthetic menu overlap: menu={0}; service={1}; sample={2},{3}' -f $Zoom,$Service,$X,$Y)
       [Windows.Forms.SendKeys]::SendWait('{ESC}')
       Wait-For { $null -eq (Visible-Service-Item 'Duplicate') } 'dismissed styled popup'
-      Wait-For { Test-Service-Pixel $X $Y } 'uncovered bright native service pixels'
+      Wait-For {
+        if ([ChromeNative]::GetForegroundWindow() -ne $script:Window) { Activate-Tauridium }
+        (Test-Service-Pixel $X $Y) -eq $true
+      } 'uncovered bright native service pixels'
       Open-Service-Menu
-      Wait-For { -not (Test-Service-Pixel $X $Y) } 'styled menu painted above native service pixels'
+      Wait-For {
+        (Visible-Service-Item 'Duplicate') -and (Test-Service-Pixel $X $Y) -eq $false
+      } 'styled menu painted above native service pixels'
       [ChromeNative]::ClickPoint($script:Window,$X,$Y,$false)
       Wait-For {
         $Map=(Read-Settings).serviceZoomLevels
@@ -838,6 +874,12 @@ function Test-Service-Menus {
       $Map=(Read-Settings).serviceZoomLevels
       Check (-not $Map.PSObject.Properties['menu-alpha']) "$Mode menu action does not change the active service"
       Open-Service-Menu
+      # Check Reset at the non-default zoom where Windows UI Automation
+      # should expose it as an actionable item.
+      Wait-For {
+        $Reset=Visible-Service-Item 'Reset zoom (100%)'
+        $Reset -and $Reset.Current.IsEnabled
+      } 'visible enabled reset zoom action'
       $Outer=New-Object ChromeNative+Rect; [ChromeNative]::GetWindowRect($script:Window,[ref]$Outer) | Out-Null
       [ChromeNative]::ClickPoint($script:Window,($Outer.Right-90),($Outer.Bottom-150),$false)
       Wait-For { $null -eq (Visible-Service-Item 'Duplicate') } 'click-away into native service'

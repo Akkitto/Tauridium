@@ -208,6 +208,69 @@ fn bundled_recipes() -> Vec<(&'static str, &'static str, &'static str, bool, &'s
             false,
             "Anytype website.",
         ),
+        (
+            "tauridium-google-ai-studio",
+            "Google AI Studio",
+            "https://aistudio.google.com/",
+            false,
+            "Google AI playground for testing Gemini models and building prompts.",
+        ),
+        (
+            "tauridium-paperclip",
+            "Paperclip",
+            "http://localhost:3100/",
+            true,
+            "Paperclip AI agent management. Set Custom URL to your Paperclip instance.",
+        ),
+        (
+            "tauridium-libertai",
+            "LibertAI",
+            "https://chat.libertai.io/",
+            false,
+            "LibertAI browser chat.",
+        ),
+        (
+            "tauridium-adobe-express",
+            "Adobe Express",
+            "https://new.express.adobe.com/",
+            false,
+            "Adobe Express browser editor for graphics, documents, and videos.",
+        ),
+        (
+            "tauridium-infomaniak-manager",
+            "Infomaniak Manager",
+            "https://manager.infomaniak.com/",
+            false,
+            "Infomaniak administration dashboard for hosting, domains, and billing.",
+        ),
+        (
+            "tauridium-kroki",
+            "Kroki",
+            "https://kroki.io/#try",
+            true,
+            "Kroki browser playground for diagrams. Set Custom URL to use another Kroki web interface.",
+        ),
+        (
+            "tauridium-foundry-vtt",
+            "Foundry Virtual Tabletop",
+            "http://localhost:30000/",
+            true,
+            "Foundry VTT game interface. Set Custom URL to your game server.",
+        ),
+        (
+            "tauridium-whento",
+            "WhenTo",
+            "https://whento.be/",
+            true,
+            "WhenTo collaborative availability calendars. Set Custom URL to use a self-hosted instance.",
+        ),
+        (
+            "tauridium-dnd-beyond",
+            "D&D Beyond",
+            "https://www.dndbeyond.com/",
+            false,
+            "D&D Beyond character sheets, campaigns, and rules.",
+        ),
     ]
 }
 
@@ -819,15 +882,24 @@ mod tests {
 
     #[test]
     fn bundled_recipe_urls_are_valid() {
+        let mut ids = std::collections::BTreeSet::new();
         for (id, _name, url, _custom, _description) in bundled_recipes() {
+            assert!(ids.insert(id), "duplicate bundled recipe id {id}");
             validate_recipe_id(id).unwrap();
             validate_service_url(url).unwrap();
         }
     }
 
     #[test]
-    fn custom_website_and_opencode_allow_url_override() {
-        for id in ["custom-website", "opencode"] {
+    fn configurable_bundled_recipes_allow_url_override() {
+        for id in [
+            "custom-website",
+            "opencode",
+            "tauridium-paperclip",
+            "tauridium-kroki",
+            "tauridium-foundry-vtt",
+            "tauridium-whento",
+        ] {
             let recipe = bundled_recipe(id).unwrap();
             assert_eq!(
                 recipe

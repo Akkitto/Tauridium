@@ -1511,7 +1511,7 @@ def main() -> int:
     'options.set_enable_tracking_prevention(!(is_remote_http && relax_tracking));',
     'else if cfg!(windows) {',
     'if let Some(ua) = ua.as_deref()',
-    'service.isBadgeEnabled !== false && (ownValue(unreadMap, service.id) ?? 0) > 0',
+    'service.isBadgeEnabled !== false && unread > 0',
     'Enable custom URL placeholders for this service',
     'showToast("Saved", "success")',
     '.toast.success { background: #187a45;',
@@ -1789,13 +1789,16 @@ def main() -> int:
 
   patch_0504 = read("tools/test_patch_0504.py")
   for marker in (
-    'preloading: Mutex<HashSet<String>>',
+    'creations: services::ServiceCreations',
+    'automatic_preload_blocked',
+    'creation.commit(||',
     '.focused(false)',
     'let offscreen = LogicalPosition::new(-30000.0, 0.0);',
     'fn activate_service_webview(',
     'let _ = wv.set_focus();',
     'function reconcileHibernationTimers()',
-    'let preloadGeneration = 0;',
+    'preloadQueue.setExposed(payload)',
+    'preloadQueue.replace([])',
     'if (/^Key[A-Z]$/.test(event.code)) return event.code.slice(3);',
     '"," => "Comma"',
   ):
@@ -1950,7 +1953,7 @@ def main() -> int:
     ('await invoke("record_updater_error", { action, message });', updater_ts),
     ('fn record_updater_error(app: AppHandle, action: String, message: String)', main_rs),
     ('Ok(icons::ServiceIconLoad::Fetched(_)) => audit::best_effort', main_rs),
-    ('return Ok(ServiceIconLoad::Cached(cached));', icons_rs),
+    ('return Ok(ServiceIconLoad::Cached(previous.flatten()));', icons_rs),
     ('Ok(ServiceIconLoad::Fetched(icon))', icons_rs),
     ('records update-check failures in the developer console and audit log', updater_test),
   ):

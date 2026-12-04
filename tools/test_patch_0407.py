@@ -42,7 +42,9 @@ class Patch0407Tests(unittest.TestCase):
     self.assertIn('if (s.isEnabled === false) return;', self.app)
     startup = self.app.split('function selectWorkspace(', 1)[1].split('function chooseWorkspace(', 1)[0]
     self.assertIn('service.isEnabled !== false &&', startup)
-    self.assertIn('s.isEnabled !== false &&', self.app)
+    preload = self.app.split('function preloadCandidate(', 1)[1].split('function cancelPreloading(', 1)[0]
+    self.assertIn('service.isEnabled === false', preload)
+    self.assertLess(preload.index('service.isEnabled === false'), preload.index('return preloadService(service)'))
     body = self.app.split('async function setServiceEnabled', 1)[1].split('async function toggleServiceEnabled', 1)[0]
     self.assertIn('await closeService(service.id)', body)
     self.assertIn('activeId = null;', body)
@@ -101,13 +103,14 @@ class Patch0407Tests(unittest.TestCase):
       'const ICON_CACHE_DIR: &str = "service-icons";',
       'const MISSING_SENTINEL: &str = "missing";',
       'if !should_fetch',
-      'if let Some(cached) = previous',
-      'write_atomic(&path, &format!("{MISSING_SENTINEL}\\n"))',
+      'if !allow_network || (!force && had_cache)',
+      'write_atomic(path, &format!("{MISSING_SENTINEL}\\n"))',
       'pub(crate) fn remove_cached',
       'fs::create_dir_all(&root)',
     ):
       self.assertIn(marker, self.icons)
-    self.assertIn('settings.insert("fetchMissingServiceIcons".into(), true.into());', self.main)
+    presets = (ROOT / "src-tauri/src/app_settings/performance.rs").read_text(encoding="utf-8")
+    self.assertRegex(presets, r'changes\.insert\(\s*"fetchMissingServiceIcons"\.into\(\),\s*\(self != Self::Performance\)\.into\(\),?\s*\)')
     self.assertIn('Fetch preferred website icons automatically', self.app)
     self.assertIn('Refetch preferred website icons', self.app)
     self.assertIn('Refetch icon', self.app)

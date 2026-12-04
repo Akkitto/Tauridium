@@ -12,14 +12,54 @@ An open chat can still contain unread messages; other chats can still be unread.
   explicit API, that signal takes precedence over recipe DOM estimates until the
   next page navigation. Sites must keep their reported state current.
 - Otherwise the immutable service recipe supplies direct and indirect counts.
-  Recipe initialization waits for the document to be parsed, then checks continue
-  periodically. The native poller samples the latest state every two seconds.
+  Recipe initialization waits for the document to be parsed. After that, the
+  native poller samples the latest state at the effective Performance setting
+  cadence. An unchanged sample keeps the last accepted count.
 - **Unread badge** controls whether the service appears in the sidebar/dock count.
   **Indirect message badge** additionally includes group/channel activity when the
   service reports it separately; off by default. Standard browser APIs provide a
   single total, so Tauridium cannot split that total into message categories.
 - Muted badges keep the existing global **Unread badges for muted services**
   preference. Notification popup settings remain independent of badge counts.
+
+## Badge-only recipe callbacks
+
+Keep using `Ferdium.loop` for callbacks with side effects or with inputs that
+require every scheduled check. It calls the callback at registration and on each
+existing host polling round, including for background services.
+
+For a badge derived from a small DOM container, Tauridium also supports
+`Ferdium.watchBadge(callback, options)`. It runs the callback immediately and
+returns a cleanup function. Pass a function that resolves the current element
+and list the attributes that affect the badge. Keep the callback limited to
+reading counts and calling `Ferdium.setBadge`.
+
+```js
+if (typeof Ferdium.watchBadge === "function") {
+  Ferdium.watchBadge(updateBadge, {
+    target: () => document.querySelector(".unread-indicator"),
+    attributes: ["data-count"],
+  });
+} else {
+  Ferdium.loop(updateBadge);
+}
+```
+
+Tauridium coalesces changes within the selected element until the next host
+round. A recipe can also return up to four narrow elements from its target
+function. The observer disconnects after the first relevant delivery and
+reconnects on the next check. A periodic compatibility check covers changes
+outside those elements or replacement scopes. When the callback cannot tolerate
+skipped checks, use `Ferdium.loop`.
+
+Feature and Balanced use one native deadline scheduler and share polling slots
+between views. It parks when no view has a deadline. Services with popups enabled
+and arbitrary recipe loops keep their configured cadence. A hidden window can
+back off quiet, badge-only views with popups turned off from 2 or 4 seconds to
+at most 8 seconds with the default presets. Navigation, activation and return to
+the foreground restore prompt checks. A service without a recipe or enabled
+badge/popups has no periodic work. Performance mode disables all periodic badge
+checks.
 
 ## Telegram and Discord
 
@@ -36,8 +76,10 @@ until Discord reports that activity read. GitHub continues using its pinned reci
 with a small reviewed adapter for its header indicator: use it as a direct unread
 fallback when no numeric notification count is available, without double-counting
 it alongside a numeric count. This preserves the default GitHub badge on other
-pages even when indirect/group badges are off. Raw pinned cache files and personal
-GitHub recipes are not rewritten.
+pages even when indirect/group badges are off. The audited byte-identical
+GitHub and Discord recipes use scoped observation for their badge-only
+callbacks. Telegram and modified or personal recipes use their original
+callbacks. Cache files keep the upstream recipe bytes.
 
 ## Verification and limits
 

@@ -4,6 +4,7 @@
 
 mod drag_drop;
 mod util;
+mod visibility;
 
 use std::{
   borrow::Cow, cell::RefCell, collections::HashSet, fmt::Write, fs, path::PathBuf, rc::Rc,
@@ -58,6 +59,7 @@ pub(crate) struct InnerWebView {
   parent: RefCell<HWND>,
   hwnd: HWND,
   is_child: bool,
+  visibility: visibility::Visibility,
   pub controller: ICoreWebView2Controller,
   pub webview: ICoreWebView2,
   pub env: ICoreWebView2Environment,
@@ -69,6 +71,7 @@ pub(crate) struct InnerWebView {
 
 impl Drop for InnerWebView {
   fn drop(&mut self) {
+    self.visibility.detach();
     let _ = unsafe { self.controller.Close() };
     if self.is_child {
       let _ = unsafe { DestroyWindow(self.hwnd) };
@@ -142,6 +145,8 @@ impl InnerWebView {
       background_color,
       pl_attrs.profile_name.as_deref(),
     )?;
+    let visibility = visibility::Visibility::new(parent, hwnd, &controller);
+    unsafe { controller.SetIsVisible(visibility.effective(attributes.visible))? };
     let webview = Self::init_webview(
       parent,
       hwnd,
@@ -169,6 +174,7 @@ impl InnerWebView {
       hwnd,
       controller,
       is_child,
+      visibility,
       webview,
       env,
       drag_drop_controller,
@@ -632,8 +638,6 @@ impl InnerWebView {
     }
 
     unsafe {
-      controller.SetIsVisible(attributes.visible)?;
-
       if attributes.focused {
         // Ignore this error since it fails when the window is minimized
         let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
@@ -1599,7 +1603,7 @@ impl InnerWebView {
         },
       );
 
-      self.controller.SetIsVisible(visible)?;
+      self.controller.SetIsVisible(self.visibility.effective(visible))?;
     }
 
     Ok(())
@@ -1802,6 +1806,7 @@ impl InnerWebView {
 
     unsafe {
       SetParent(self.hwnd, Some(parent))?;
+      self.visibility.reparent(parent, &self.controller)?;
 
       if !self.is_child {
         Self::dettach_parent_subclass(*self.parent.borrow());

@@ -266,9 +266,11 @@ struct AppState {
     local_mode: Mutex<bool>,
     local_profile: Mutex<LocalProfile>,
     created: Mutex<HashSet<String>>, // service IDs for webviews already created
+    #[cfg(windows)]
+    hibernated: Mutex<HashSet<String>>,
     known_services: Mutex<HashSet<String>>, // validated server/local identities, not renderer claims
     active: Mutex<Option<String>>,          // service ID currently displayed
-    unread: Mutex<HashMap<String, i64>>,    // unread count per service (for the dock badge)
+    badges: services::Badges,
     flags: Mutex<HashMap<String, ServiceFlags>>, // per-service settings (notification/mute/badge)
     notification_budget: Mutex<notification_security::Budget>,
     settings: Mutex<Value>, // app settings cache (read by the poller, etc.)
@@ -277,8 +279,8 @@ struct AppState {
     settings_write: Mutex<()>, // serializes app-settings read/modify/write transactions
     sidebar_w: Mutex<f64>,     // sidebar width (initialized during setup, default 240)
     desired_active: Mutex<Option<String>>, // last requested service (prevents focus stealing during switches)
-    inflight: Mutex<HashSet<String>>,      // webviews being created (prevents duplicate add_child)
-    preloading: Mutex<HashSet<String>>, // off-screen webviews that must stay visible until initial load finishes
+    creations: services::ServiceCreations,
+    preload_exposed: std::sync::atomic::AtomicBool,
     download_workspaces: Mutex<HashMap<String, Option<String>>>, // active workspace context per service download
 }
 
@@ -603,6 +605,10 @@ struct ServiceFlags {
     notif: bool,
     muted: bool,
     badge: bool,
+    #[cfg(windows)]
+    hibernation: bool,
+    #[cfg(windows)]
+    background_required: bool,
     indirect_badge: bool,
 }
 
@@ -613,6 +619,10 @@ impl Default for ServiceFlags {
             notif: true,
             muted: false,
             badge: true,
+            #[cfg(windows)]
+            hibernation: false,
+            #[cfg(windows)]
+            background_required: false,
             indirect_badge: false,
         }
     }
@@ -1153,27 +1163,37 @@ async fn get_service_icon(
     if request.service_id.trim().is_empty() {
         return Err("Service icon request is missing a service id".into());
     }
-    let app_data = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| error.to_string())?;
-    let cfg = recipe_config(&app, &app_data, &request.recipe_id).await?;
-    let templates =
-        service_custom_url_template_values(&state.settings.lock().unwrap(), &request.service_id);
-    let page_url = resolve_url(
-        &cfg,
-        request.custom_url.as_deref(),
-        request.team.as_deref(),
-        &templates,
-    )?;
     let should_fetch = request.prefer_website_icon;
+    let allow_network = force
+        || app_settings::performance::PerformanceMode::allows_icon_discovery(
+            &state.settings.lock().unwrap(),
+        );
+    let path = icons::cache_path(&app, &request.service_id)?;
+    // A disk hit or a cache-only miss must never load recipe metadata.
+    let resolve_page_url = async {
+        let app_data = app
+            .path()
+            .app_data_dir()
+            .map_err(|error| error.to_string())?;
+        let cfg = recipe_config(&app, &app_data, &request.recipe_id).await?;
+        let templates = service_custom_url_template_values(
+            &state.settings.lock().unwrap(),
+            &request.service_id,
+        );
+        resolve_url(
+            &cfg,
+            request.custom_url.as_deref(),
+            request.team.as_deref(),
+            &templates,
+        )
+    };
     let result = icons::cached_or_fetch(
-        &app,
+        &path,
         &HTTP,
-        &request.service_id,
-        &page_url,
+        resolve_page_url,
         force,
         should_fetch,
+        allow_network,
     )
     .await;
     match &result {
@@ -2262,6 +2282,10 @@ fn show_main(app: &AppHandle) {
         let _ = w.show();
         let _ = w.set_focus();
     }
+    services::publish_badges(app);
+    if let Some(window) = app.get_window("main") {
+        services::lifecycle::publish_preload_exposure(&window);
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -2270,6 +2294,7 @@ fn toggle_main(app: &AppHandle) {
         if w.is_visible().unwrap_or(false) {
             save_main_window_state(app);
             let _ = w.hide();
+            services::lifecycle::publish_preload_exposure(&w);
         } else {
             show_main(app);
         }
@@ -2615,17 +2640,26 @@ fn main() {
             }
             if let Some(win) = app.get_window("main") {
                 startup_diagnostics::log("primary", "window.events", "main window event handler registered");
+                let exposure_window = win.clone();
                 win.on_window_event(move |event| match event {
-                    WindowEvent::Resized(_) => { service_menu::close(&handle); reposition_active(&handle); },
+                    WindowEvent::Resized(_) => {
+                        services::lifecycle::publish_preload_exposure(&exposure_window);
+                        service_menu::close(&handle);
+                        reposition_active(&handle);
+                        services::publish_badges(&handle);
+                    },
                     // When focus returns (for example after closing devtools), reapply the
                     // layout because the service webview may have been resized and
                     // overlapped the sidebar.
                     WindowEvent::Focused(true) => {
+                        services::lifecycle::publish_preload_exposure(&exposure_window);
                         reposition_active(&handle);
+                        services::publish_badges(&handle);
                         download_toast::refresh(&handle);
                         window_chrome::refresh(&handle);
                     },
                     WindowEvent::Focused(false) => {
+                        services::lifecycle::publish_preload_exposure(&exposure_window);
                         service_menu::focus_lost(&handle);
                         download_toast::refresh(&handle);
                         window_chrome::refresh(&handle);
@@ -2650,6 +2684,7 @@ fn main() {
                             api.prevent_close();
                             if let Some(w) = handle.get_window("main") {
                                 let _ = w.hide();
+                                services::lifecycle::publish_preload_exposure(&w);
                             }
                         }
                     }
@@ -2791,6 +2826,9 @@ fn main() {
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
             reveal_main_window_after_startup_restore(app.handle(), start_minimized);
+            if let Some(window) = app.get_window("main") {
+                services::lifecycle::publish_preload_exposure(&window);
+            }
 
             // Bind activation only after startup visibility restoration. A repeated launch
             // arriving during setup can therefore not be shown and then hidden again by the
@@ -2822,6 +2860,7 @@ fn main() {
             get_workspaces,
             services::lifecycle::show_service,
             services::lifecycle::preload_service,
+            services::lifecycle::set_service_suspension,
             get_service_icon,
             copy_service_icon_cache,
             fetch_workspace_icon_url,
@@ -2831,6 +2870,7 @@ fn main() {
             services::lifecycle::set_sidebar_width,
             set_presentation_titles,
             services::lifecycle::close_services,
+            services::badges::request_unread_snapshot,
             logout,
             services::commands::set_service_flags,
             services::commands::update_service,

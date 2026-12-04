@@ -7,28 +7,76 @@ use crate::{
     save_local_profile, storage_security, AppState, ServiceFlags, API_UA, HTTP,
 };
 use serde_json::Value;
-use tauri::{AppHandle, Manager, State, Url};
+use tauri::{AppHandle, State, Url};
 
 use super::lifecycle::close_service_ids;
 
-#[tauri::command]
-pub(crate) fn set_service_flags(
-    state: State<'_, AppState>,
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ServiceFlagsRequest {
     service_id: String,
     notif: bool,
     muted: bool,
     badge: bool,
     indirect_badge: Option<bool>,
+    hibernation: Option<bool>,
+    background_required: Option<bool>,
+}
+
+#[tauri::command]
+pub(crate) fn set_service_flags(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: ServiceFlagsRequest,
 ) {
-    state.flags.lock().unwrap().insert(
+    let ServiceFlagsRequest {
         service_id,
-        ServiceFlags {
-            notif,
-            muted,
-            badge,
-            indirect_badge: indirect_badge.unwrap_or(false),
-        },
-    );
+        notif,
+        muted,
+        badge,
+        indirect_badge,
+        hibernation,
+        background_required,
+    } = request;
+    let flags = ServiceFlags {
+        notif,
+        muted,
+        badge,
+        #[cfg(windows)]
+        hibernation: hibernation.unwrap_or(false),
+        #[cfg(windows)]
+        background_required: background_required.unwrap_or(false),
+        indirect_badge: indirect_badge.unwrap_or(false),
+    };
+    let previous = state
+        .flags
+        .lock()
+        .unwrap()
+        .insert(service_id.clone(), flags);
+    let previous = previous.unwrap_or_default();
+    if previous.badge != flags.badge
+        || previous.notif != flags.notif
+        || previous.indirect_badge != flags.indirect_badge
+        || previous.muted != flags.muted
+    {
+        state.badges.update_flags(&state, &service_id);
+    }
+    #[cfg(windows)]
+    if previous.notif != flags.notif
+        || previous.badge != flags.badge
+        || previous.hibernation != flags.hibernation
+        || previous.background_required != flags.background_required
+    {
+        super::lifecycle::refresh_inactive_service_visibility(&app, &state);
+    }
+    #[cfg(not(windows))]
+    let _ = (app, hibernation, background_required);
+    #[cfg(not(windows))]
+    {
+        if (previous.badge && !previous.muted) != (flags.badge && !flags.muted) {
+            state.badges.dock_flags_changed(&service_id);
+        }
+    }
 }
 
 fn finish_service_update(
@@ -252,11 +300,8 @@ pub(crate) async fn delete_service(
             return Err(format!("Service deletion failed: HTTP {}", res.status()));
         }
     }
-    if let Some(wv) = app.get_webview(&format!("svc-{service_id}")) {
-        let _ = wv.close();
-    }
-    state.created.lock().unwrap().remove(&service_id);
-    state.unread.lock().unwrap().remove(&service_id);
+    state.known_services.lock().unwrap().remove(&service_id);
+    close_service_ids(&app, &state, std::slice::from_ref(&service_id));
     state.flags.lock().unwrap().remove(&service_id);
     icons::remove_cached(&app, &service_id);
     // Isolated services own their storage and can be purged safely. Shared sandbox data
@@ -264,7 +309,6 @@ pub(crate) async fn delete_service(
     if sandbox_id.is_none() {
         purge_service_storage(&app, &service_id, None)?;
     }
-    state.known_services.lock().unwrap().remove(&service_id);
     Ok(())
 }
 

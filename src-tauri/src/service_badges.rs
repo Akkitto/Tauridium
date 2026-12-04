@@ -1,5 +1,6 @@
 //! Keep explicit browser badge signals and recipe components bounded and distinct.
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 const MAX_COUNT: i64 = 1_000_000;
 
@@ -16,11 +17,56 @@ Ferdium.setBadge = function(direct, indirect){
 };
 "#;
 
-pub(crate) fn pinned_recipe_script(recipe_id: &str, mut script: String) -> String {
+// Match the pinned bytes, including old cache entries. A recipe update or a
+// modified cache must keep the compatibility loop until it is reviewed again.
+const GITHUB_SCOPE: &str = r#"Ferdium.watchBadge(getMessages, {
+  target: () => [
+    document.querySelector('#AppHeader-notifications-button'),
+    document.querySelector('[data-target="notification-indicator.badge"]'),
+    document.querySelector('li[data-item-id="inbox"]'),
+    document.querySelector('a.h6[href^="/notifications?query="]'),
+  ],
+  attributes: ['class', 'hidden', 'data-target', 'data-item-id', 'href'],
+});"#;
+const DISCORD_SCOPE: &str = r#"Ferdium.watchBadge(getMessages, {
+  target: () => [
+    document.querySelector('[data-list-id="guildsnav"]'),
+    document.querySelector('head > title'),
+  ],
+  attributes: ['class'],
+});"#;
+
+pub(crate) fn pinned_recipe_script(recipe_id: &str, mut script: String) -> (String, bool) {
+    let adapter: Option<(&[u8], &str)> = match recipe_id {
+        "github" => Some((
+            &[
+                0xa5, 0x1e, 0x9c, 0x5b, 0x09, 0x62, 0x59, 0x2b, 0x60, 0x83, 0x07, 0x89, 0x2c, 0x47,
+                0xc4, 0x50, 0xae, 0x1d, 0x9d, 0x40, 0x30, 0x35, 0x1c, 0x1d, 0xe3, 0x12, 0x68, 0x03,
+                0x7d, 0x24, 0xfa, 0xf7,
+            ],
+            GITHUB_SCOPE,
+        )),
+        "discord" => Some((
+            &[
+                0xb1, 0xbe, 0xb0, 0x67, 0x9b, 0xbc, 0x1f, 0xea, 0x2f, 0xcc, 0xe1, 0x0c, 0x8d, 0x58,
+                0x9a, 0xa8, 0x43, 0x29, 0x65, 0xd7, 0x4e, 0xbc, 0xf8, 0x66, 0x48, 0x01, 0xca, 0x21,
+                0x22, 0xf0, 0x3b, 0x7a,
+            ],
+            DISCORD_SCOPE,
+        )),
+        _ => None,
+    };
+    let scoped = adapter.is_some_and(|(digest, scope)| {
+        if &Sha256::digest(script.as_bytes())[..] != digest {
+            return false;
+        }
+        script = script.replacen("Ferdium.loop(getMessages);", scope, 1);
+        true
+    });
     if recipe_id == "github" {
         script.insert_str(0, GITHUB_BADGE_FALLBACK_JS);
     }
-    script
+    (script, scoped)
 }
 
 fn bounded(value: Option<&Value>) -> i64 {
@@ -28,6 +74,24 @@ fn bounded(value: Option<&Value>) -> i64 {
         .and_then(Value::as_i64)
         .unwrap_or(0)
         .clamp(0, MAX_COUNT)
+}
+
+// A renderer can suppress a full reply only after native code accepts these
+// bounded values. Store the acknowledgement with the document and poll epoch.
+pub(crate) fn snapshot_key(snapshot: &Value) -> String {
+    let string = |value: Option<i64>| value.map(|value| value.to_string()).unwrap_or_default();
+    let components = snapshot.get("b").filter(|value| value.is_object());
+    let app_badge = snapshot
+        .get("a")
+        .and_then(Value::as_u64)
+        .map(|value| value.min(MAX_COUNT as u64) as i64);
+    format!(
+        "{},{},{},{}",
+        bounded(snapshot.get("u")),
+        string(components.map(|value| bounded(value.get("direct")))),
+        string(components.map(|value| bounded(value.get("indirect")))),
+        string(app_badge)
+    )
 }
 
 pub(crate) fn unread(snapshot: &Value, include_indirect: bool) -> i64 {
@@ -60,6 +124,28 @@ pub(crate) fn requires_browser_identity(host: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn scoped_adapters_only_match_the_audited_pinned_bytes() {
+        for (id, source) in [
+            (
+                "github",
+                include_str!("../../tools/fixtures/badges/github.js"),
+            ),
+            (
+                "discord",
+                include_str!("../../tools/fixtures/badges/discord.js"),
+            ),
+        ] {
+            let (scoped_script, scoped) = pinned_recipe_script(id, source.to_owned());
+            assert!(scoped, "{id}");
+            assert!(scoped_script.contains("Ferdium.watchBadge(getMessages,"));
+            assert!(!scoped_script.contains("Ferdium.loop(getMessages);"));
+            let (changed_script, scoped) = pinned_recipe_script(id, format!("{source}\n"));
+            assert!(!scoped, "{id}");
+            assert!(changed_script.contains("Ferdium.loop(getMessages);"));
+        }
+    }
 
     #[test]
     fn discord_read_mentions_do_not_retain_an_unrequested_channel_badge() {

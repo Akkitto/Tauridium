@@ -62,6 +62,18 @@ describe("Service editor persistence boundaries", () => {
     expect(editor.settingsSvc).toBe(null);
   });
 
+  it("loads a saved icon when enabling the website preference in Performance mode", async () => {
+    const owner = host();
+    owner.appSettings.performanceMode = "performance";
+    owner.appSettings.fetchMissingServiceIcons = false;
+    const editor = createServiceEditorController(owner);
+    editor.openServiceSettings(owner.services[0]);
+    editor.saveSetting("useFavicon", true);
+    vi.mocked(updateService).mockResolvedValue({ ...service, useFavicon: true });
+    await editor.saveServiceSettings();
+    expect(owner.loadServiceIcon).toHaveBeenCalledExactlyOnceWith({ ...service, useFavicon: true });
+  });
+
   it("honors declined discard confirmation and rolls back failed shortcut overrides", async () => {
     const owner = host(), editor = createServiceEditorController(owner);
     editor.openServiceSettings(owner.services[0], true);

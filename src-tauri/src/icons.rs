@@ -34,7 +34,7 @@ fn cache_key(service_id: &str) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn cache_path(app: &AppHandle, service_id: &str) -> Result<PathBuf, String> {
+pub(crate) fn cache_path(app: &AppHandle, service_id: &str) -> Result<PathBuf, String> {
     let root = app
         .path()
         .app_data_dir()
@@ -336,32 +336,31 @@ async fn discover_icon(client: &reqwest::Client, page_url: &Url) -> Result<Strin
 }
 
 pub(crate) async fn cached_or_fetch(
-    app: &AppHandle,
+    path: &Path,
     client: &reqwest::Client,
-    service_id: &str,
-    page_url: &str,
+    resolve_page_url: impl std::future::Future<Output = Result<String, String>>,
     force: bool,
     should_fetch: bool,
+    allow_network: bool,
 ) -> Result<ServiceIconLoad, String> {
-    let path = cache_path(app, service_id)?;
     if !should_fetch {
         return Ok(ServiceIconLoad::Disabled);
     }
-    let previous = read_cache(&path);
-    if !force {
-        if let Some(cached) = previous.clone() {
-            return Ok(ServiceIconLoad::Cached(cached));
-        }
+    let previous = read_cache(path);
+    let had_cache = previous.is_some();
+    if !allow_network || (!force && had_cache) {
+        return Ok(ServiceIconLoad::Cached(previous.flatten()));
     }
 
-    let parsed = Url::parse(page_url)
+    let page_url = resolve_page_url.await?;
+    let parsed = Url::parse(&page_url)
         .map_err(|error| format!("Invalid service URL for icon discovery: {error}"))?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("Website icons can only be fetched from HTTP(S) services".into());
     }
     match discover_icon(client, &parsed).await {
         Ok(icon) => {
-            write_atomic(&path, &format!("{icon}\n"))
+            write_atomic(path, &format!("{icon}\n"))
                 .map_err(|error| format!("Unable to cache website icon: {error}"))?;
             Ok(ServiceIconLoad::Fetched(icon))
         }
@@ -369,8 +368,8 @@ pub(crate) async fn cached_or_fetch(
             // A failed automatic discovery is negatively cached so startup does not repeatedly hit
             // the website. Explicit Refetch always bypasses this sentinel and preserves any good
             // existing icon if the retry itself fails.
-            if !force && previous.is_none() {
-                let _ = write_atomic(&path, &format!("{MISSING_SENTINEL}\n"));
+            if !force && !had_cache {
+                let _ = write_atomic(path, &format!("{MISSING_SENTINEL}\n"));
             }
             Err(error)
         }
@@ -459,6 +458,53 @@ mod tests {
             ServiceIconLoad::Fetched("data:image/png;base64,fetched".into()).icon(),
             Some("data:image/png;base64,fetched".into())
         );
+    }
+
+    #[test]
+    fn saved_icons_and_cache_only_misses_do_not_resolve_the_recipe() {
+        tauri::async_runtime::block_on(async {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("legacy.txt");
+            let client = reqwest::Client::new();
+            let must_not_resolve = || async { panic!("cache lookup attempted recipe resolution") };
+            let icon = "data:image/png;base64,cached";
+
+            for (contents, expected) in [(icon, Some(icon.to_string())), (MISSING_SENTINEL, None)] {
+                fs::write(&path, contents).unwrap();
+                for allow_network in [false, true] {
+                    assert_eq!(
+                        cached_or_fetch(
+                            &path,
+                            &client,
+                            must_not_resolve(),
+                            false,
+                            true,
+                            allow_network
+                        )
+                        .await
+                        .unwrap()
+                        .icon(),
+                        expected,
+                    );
+                }
+            }
+            fs::remove_file(&path).unwrap();
+            assert_eq!(
+                cached_or_fetch(&path, &client, must_not_resolve(), false, true, false)
+                    .await
+                    .unwrap()
+                    .icon(),
+                None,
+            );
+            assert!(!path.exists());
+            fs::write(&path, icon).unwrap();
+            let fail_discovery = async { Err("synthetic resolution failure".into()) };
+            assert_eq!(
+                cached_or_fetch(&path, &client, fail_discovery, true, true, true).await,
+                Err("synthetic resolution failure".into()),
+            );
+            assert_eq!(read_cache(&path), Some(Some(icon.to_string())));
+        });
     }
 
     #[test]

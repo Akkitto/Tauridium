@@ -7,6 +7,7 @@
   interface Props {
     MANAGED_SERVICE_PAGE_SIZE: 100;
     appSettings: AppSettings;
+    osKind: "win" | "mac" | "linux";
     clearServiceExportSelection: () => void;
     configuredServiceRecipeLabel: (service: Service) => string;
     displayedServiceIcon: (service: Service) => string;
@@ -40,6 +41,7 @@
   let {
     MANAGED_SERVICE_PAGE_SIZE,
     appSettings = $bindable(),
+    osKind,
     clearServiceExportSelection,
     configuredServiceRecipeLabel,
     displayedServiceIcon,
@@ -214,22 +216,27 @@
                   <div class="setting-card" id="settings-option-hibernationTimer">
                     <div class="setting-copy">
                       <span class="setting-label">Hibernate inactive services</span>
-                      <span class="setting-description">Unload inactive services to save memory. Per-service “Allow hibernation” must also be enabled.</span>
+                      <span class="setting-description">{osKind === "win"
+                         ? "Unload verified static pages to save memory. Requires background pausing and per-service hibernation permission."
+                         : "Unload inactive services to save memory. Per-service hibernation permission is required."}</span>
                     </div>
                     <select class="select setting-control" aria-label="Hibernate inactive services" bind:value={appSettings.hibernationTimer} onchange={() => saveAppSetting("hibernationTimer", appSettings.hibernationTimer)}>
                       <option value={0}>Off</option>
-                      <option value={30}>After 30 seconds</option>
-                      <option value={60}>After 1 minute</option>
-                      <option value={300}>After 5 minutes</option>
+                      {#if osKind === "win"}
+                        <option value={300}>After 5 minutes</option>
+                        <option value={900}>After 15 minutes</option>
+                        <option value={1800}>After 30 minutes</option>
+                        <option value={3600}>After 1 hour</option>
+                        {#if ![0, 300, 900, 1800, 3600].includes(appSettings.hibernationTimer)}
+                          <option value={appSettings.hibernationTimer}>After {Math.max(300, appSettings.hibernationTimer)} seconds</option>
+                        {/if}
+                      {:else}
+                        <option value={30}>After 30 seconds</option>
+                        <option value={60}>After 1 minute</option>
+                        <option value={300}>After 5 minutes</option>
+                      {/if}
                     </select>
                   </div>
-                  <SettingsToggle
-                    label={"Preload services"}
-                    description={"Load services in the background after startup for faster switching. This uses more memory."}
-                    settingKey={"preloadServices"}
-                    checked={appSettings.preloadServices}
-                    onsave={saveAppSetting}
-                  />
                 </div>
               </section>
 

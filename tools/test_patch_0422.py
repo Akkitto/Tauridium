@@ -34,7 +34,7 @@ class Patch0422Tests(unittest.TestCase):
   def test_enabling_website_icon_preference_hydrates_icon_without_restart(self) -> None:
     persist = read_frontend_file(ROOT, "src/lib/controllers/serviceEditor.svelte.ts").split("async function persistService(", 1)[1].split("// Handlers modify ONLY local state", 1)[0]
     self.assertIn("previous?.useFavicon !== true || !host.preferredWebsiteIcon(s)", persist)
-    self.assertIn("appSettings.fetchMissingServiceIcons", persist)
+    self.assertNotIn("appSettings.fetchMissingServiceIcons", persist)
     self.assertIn("void host.loadServiceIcon(s);", persist)
 
   def test_stale_cached_website_icon_is_ignored_when_preference_is_disabled(self) -> None:

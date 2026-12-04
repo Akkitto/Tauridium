@@ -9,6 +9,7 @@ use crate::flatpak_portal;
 ))]
 use crate::nix_autostart;
 
+pub(crate) mod performance;
 #[cfg(windows)]
 pub(crate) mod search_windows;
 pub(crate) mod validation;
@@ -146,7 +147,34 @@ pub(crate) fn persist_app_settings(
         write_atomic(&path, &format!("{text}\n"))
             .map_err(|error| format!("Unable to persist app settings: {error}"))?;
     }
-    *state.settings.lock().unwrap() = settings.clone();
+    let mut cached = state.settings.lock().unwrap();
+    let before = performance::PerformanceMode::poll_interval(&cached);
+    let after = performance::PerformanceMode::poll_interval(settings);
+    #[cfg(windows)]
+    let visibility_changed = (performance::PerformanceMode::from_settings(&cached)
+        == performance::PerformanceMode::Performance)
+        != (performance::PerformanceMode::from_settings(settings)
+            == performance::PerformanceMode::Performance);
+    #[cfg(windows)]
+    let suspension_changed = cached.get(crate::services::suspension::SETTINGS_KEY)
+        != settings.get(crate::services::suspension::SETTINGS_KEY)
+        || cached.get("hibernationTimer") != settings.get("hibernationTimer")
+        || performance::PerformanceMode::adaptive_webview_lifecycle(&cached)
+            != performance::PerformanceMode::adaptive_webview_lifecycle(settings)
+        || cached.get("webviewResidencyBudget") != settings.get("webviewResidencyBudget")
+        || cached.get("serviceSandboxes") != settings.get("serviceSandboxes");
+    *cached = settings.clone();
+    if before != after {
+        state.badges.update_interval(after);
+    }
+    drop(cached);
+    if before.is_some() && after.is_none() {
+        crate::services::stop_recipe_observers(app);
+    }
+    #[cfg(windows)]
+    if visibility_changed || suspension_changed {
+        crate::services::refresh_inactive_service_visibility(app, state);
+    }
     Ok(())
 }
 
@@ -290,10 +318,13 @@ pub(crate) fn set_app_settings(
     state: State<'_, AppState>,
     patch: Value,
 ) -> Result<Value, String> {
-    let patch = patch
+    let mut patch = patch
         .as_object()
         .ok_or_else(|| "App settings patch must be a JSON object".to_string())?
         .clone();
+    if let Some(mode) = performance::PerformanceMode::parse(patch.get("performanceMode")) {
+        mode.apply_preset(&mut patch);
+    }
     let chrome_preference = patch.get("unifiedTitleBar").and_then(Value::as_bool);
     if let Some(enabled) = chrome_preference {
         startup_diagnostics::log(

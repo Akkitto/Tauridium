@@ -1,3 +1,4 @@
+import type { PreloadOutcome } from "./controllers/servicePreload";
 import { invoke } from "@tauri-apps/api/core";
 
 // Models mirror the Ferdium server API (/v1).
@@ -145,12 +146,24 @@ export function showService(s: Service, workspaceId: string | null = null): Prom
 }
 
 // Preload a service off-screen for near-instant switching.
-export function preloadService(s: Service): Promise<void> {
+export function preloadService(s: Service): Promise<PreloadOutcome> {
   return invoke("preload_service", { request: serviceViewRequest(s, null) });
+}
+
+export function reloadInactiveService(s: Service): Promise<PreloadOutcome> {
+  return invoke("preload_service", { request: serviceViewRequest(s, null), explicitReload: true });
+}
+
+export function setServiceSuspension(service: Service, idleSeconds: number | null): Promise<AppSettings> {
+  return invoke("set_service_suspension", { request: serviceViewRequest(service), idleSeconds });
 }
 
 export function closeService(serviceId: string): Promise<void> {
   return invoke("close_service", { serviceId });
+}
+
+export function hibernateService(serviceId: string): Promise<boolean> {
+  return invoke("close_service", { serviceId, onlyIfInactive: true });
 }
 
 export function closeServices(): Promise<void> {
@@ -208,13 +221,21 @@ export function setServiceZoom(serviceId: string, zoomPercent: number): Promise<
 }
 
 // Push service notification/mute/badge settings respected by the Rust poller.
+export function requestUnreadSnapshot(reset: boolean): Promise<void> {
+  return invoke("request_unread_snapshot", { reset });
+}
+
 export function setServiceFlags(s: Service): Promise<void> {
   return invoke("set_service_flags", {
-    serviceId: s.id,
-    notif: s.isNotificationEnabled !== false,
-    muted: s.isMuted === true,
-    badge: s.isBadgeEnabled !== false,
-    indirectBadge: s.isIndirectMessageBadgeEnabled === true,
+    request: {
+      serviceId: s.id,
+      notif: s.isNotificationEnabled !== false,
+      muted: s.isMuted === true,
+      badge: s.isBadgeEnabled !== false,
+      indirectBadge: s.isIndirectMessageBadgeEnabled === true,
+      hibernation: s.isHibernationEnabled === true,
+      backgroundRequired: s.isMediaBadgeEnabled === true || s.isWakeUpEnabled === true,
+    },
   });
 }
 
@@ -364,6 +385,10 @@ export interface AppSettings {
   grayscaleDim: number;
   sidebarServicesLocation: "top" | "center" | "bottom";
   hibernationTimer: number;
+  adaptiveWebviewLifecycle: boolean;
+  webviewResidencyBudget: number;
+  performanceMode: "feature" | "balanced" | "performance";
+  serviceNotificationIntervalSeconds: number;
   preloadServices: boolean;
   fetchMissingServiceIcons: boolean;
   reloadToasts: boolean;
@@ -376,6 +401,7 @@ export interface AppSettings {
   serviceIconInversions: Record<string, boolean>;
   trackingPreventionExceptions: Record<string, boolean>;
   serviceZoomLevels: Record<string, number>;
+  serviceWebviewSuspension: Record<string, { recipeId: string; origin: string; idleSeconds: number }>;
   serviceOrder: string[];
   workspaceOrder: string[];
   workspaceQuickSwitchOrder: "custom" | "customReverse" | "alphabetical" | "alphabeticalReverse" | "recent" | "recentReverse";

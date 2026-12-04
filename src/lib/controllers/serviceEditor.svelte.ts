@@ -148,6 +148,7 @@ export function createServiceEditorController(host: ServiceEditorHost) {
       const { [serviceId]: _, ...remainingIcons } = host.serviceIcons;
       host.serviceIcons = remainingIcons;
       host.iconFetchAttempted.delete(`${serviceId}:website`);
+      host.iconFetchAttempted.delete(`${serviceId}:website:cache`);
 
       // A rejected custom icon source must visibly fall back to the recipe/default icon rather
       // than retaining the website-icon preference and silently rediscovering another favicon.
@@ -247,7 +248,6 @@ export function createServiceEditorController(host: ServiceEditorHost) {
       if (idx >= 0) host.services = host.services.map((candidate, index) => index === idx ? { ...s } : candidate);
       if (
         s.useFavicon === true &&
-        host.appSettings.fetchMissingServiceIcons &&
         (previous?.useFavicon !== true || !host.preferredWebsiteIcon(s))
       ) {
         void host.loadServiceIcon(s);

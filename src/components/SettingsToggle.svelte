@@ -6,6 +6,7 @@
     description: string;
     settingKey: keyof AppSettings;
     checked: boolean;
+    disabled?: boolean;
     onsave: (key: keyof AppSettings, value: unknown) => Promise<void>;
   }
   let {
@@ -13,6 +14,7 @@
     description,
     settingKey,
     checked,
+    disabled = false,
     onsave,
   }: Props = $props();
 </script>
@@ -20,7 +22,7 @@
 <label class="setting-card setting-card-toggle" id={`settings-option-${settingKey}`}>
     <span class="setting-copy"><span class="setting-label">{label}</span><span class="setting-description">{description}</span></span>
     <span class="switch-control">
-      <input class="switch-input" type="checkbox" {checked} aria-label={label} onchange={(e) => onsave(settingKey, e.currentTarget.checked)} />
+      <input class="switch-input" type="checkbox" {checked} {disabled} aria-label={label} onchange={(e) => onsave(settingKey, e.currentTarget.checked)} />
       <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
     </span>
   </label>
