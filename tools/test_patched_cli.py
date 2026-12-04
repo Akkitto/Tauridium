@@ -95,10 +95,10 @@ class PatchedCliTests(unittest.TestCase):
       self.assertEqual((output / "Cargo.lock").read_bytes(), self.lock)
       expected = self.manifest.replace('version = "2.12.4"', 'version = "2.12.4+tauridium.1"')
       expected = expected.replace('[dependencies.tauri-bundler]\n', '[dependencies.tauri-bundler]\npath = "tauridium-bundler"\n')
-      expected = expected.replace('[dependencies.zip]\nversion = "9"', '[dependencies.zip]\nversion = "=9.1.2"')
+      expected = expected.replace('[dependencies.zip]\nversion = "9"', '[dependencies.zip]\nversion = "=9.9.0"')
       self.assertEqual((output / "Cargo.toml").read_text(encoding="utf-8"), expected)
       self.assertEqual((output / "tauridium-bundler/Cargo.toml").read_text(encoding="utf-8"),
-                       self.bundler_manifest.replace('[dependencies.zip]\nversion = "9"', '[dependencies.zip]\nversion = "=9.1.2"')
+                       self.bundler_manifest.replace('[dependencies.zip]\nversion = "9"', '[dependencies.zip]\nversion = "=9.9.0"')
                        .replace('features = ["bzip2-compression"]', 'default-features = false\n'
                                 'features = ["payload", "bzip2-compression", "gzip-compression", "zstd-compression", "xz-compression"]'))
       rpm = (output / "tauridium-bundler/src/bundle/linux/rpm.rs").read_text(encoding="utf-8")

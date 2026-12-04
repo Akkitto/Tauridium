@@ -11,7 +11,7 @@ let
   upstream = fetchurl {
     url = "https://static.crates.io/crates/tauri-cli/tauri-cli-${policy.tauriCli}.crate";
     name = "tauri-cli-${policy.tauriCli}.tar.gz";
-    hash = "sha256-mWZVjalP0clIXQ148SIzvqX9QjWCb7eOkw/nomkQuVY=";
+    hash = "sha256-ojiOHBJ+2vrAqM87+vnpc9O4boqmELeNjoUmwcvPk8k=";
   };
   bundler = fetchurl {
     url = "https://static.crates.io/crates/tauri-bundler/tauri-bundler-${policy.tauriBundler}.crate";
@@ -47,7 +47,7 @@ in
     cargoDeps = rustPlatform.fetchCargoVendor {
       src = source;
       name = "tauri-cli-${policy.tauriCliBuild}";
-      hash = "sha256-Ez9uKTFHGhySzafQhU12wE4yi8TEzZxdgi1WGN7DwQY=";
+      hash = "sha256-jVcL84pR2rOE6flHNE9Sd/+jxJqaNgs/ocJ48p/C3JE=";
     };
   }
 )

@@ -6,8 +6,8 @@
   },
   "localVersion": "4.3.1+tauridium.1",
   "runtimeSha256": "f52c1deed5fef6181e217aa466fb2ec6936c2b9c22060a8c0cfa9c0f015df992",
-  "expires": "2026-11-30",
-  "reason": "Re-reviewed 16 November 2026 against current official registry and advisory metadata: upstream latest is still 4.3.1 with no patched release, the live npm bulk response exactly matches advisory 1243505, and the runtime SHA256 remains f52c1deed5fef6181e217aa466fb2ec6936c2b9c22060a8c0cfa9c0f015df992. Actual Svelte resolution, reserved-key/getter exploit controls, own-property construction, source provenance and configuration compatibility all pass with the updated frontend lock. Only this exact concretely backported advisory is assessed; changed code/details, new advisories and expiry still fail closed. New bounded review due 30 November 2026. Evidence: docs/SECURITY-REVIEW-2026-11-16.md.",
+  "expires": "2027-01-03",
+  "reason": "Re-reviewed 3 December 2026. The registry still publishes 4.3.1 as latest and the original GitHub advisory is withdrawn. The current bulk feed is empty for 4.3.1. The exact local backport and real Svelte configuration checks remain enabled. New findings or changed source remain subject to review. See docs/SECURITY-REVIEW-2026-12-03.md.",
   "expectedAdvisory": {
     "id": 1243505,
     "url": "https://github.com/advisories/GHSA-gcqx-w48m-w2h4",
@@ -22,5 +22,5 @@
       "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N"
     }
   },
-  "reviewedAt": "2026-11-16"
+  "reviewedAt": "2026-12-03"
 }

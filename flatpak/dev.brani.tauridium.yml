@@ -48,12 +48,12 @@ modules:
       - install -Dm755 tauri-cli/target/release/cargo-tauri /app/bin/cargo-tauri
     sources:
       - type: file
-        url: https://static.crates.io/crates/tauri-cli/tauri-cli-2.12.4.crate
-        sha256: 9966558da94fd1c9485d0d78f12233bea5fd4235826fb78e930fe7a26910b956
+        url: https://static.crates.io/crates/tauri-cli/tauri-cli-2.13.0.crate
+        sha256: a2388e1c127edafac0a8cf3bfaf9e973d3b86e8aa610b78d8e8526c1cbcf93c9
         dest-filename: tauri-cli.crate
       - type: file
-        url: https://static.crates.io/crates/tauri-bundler/tauri-bundler-2.10.4.crate
-        sha256: ec436f80e3f9dc5f87e449652cc21fd546760b5ee6b4646cec30e95b68fd9104
+        url: https://static.crates.io/crates/tauri-bundler/tauri-bundler-2.11.0.crate
+        sha256: b1bc7341f90f70d045380cc3ed6c4169f67402c9105cea24ed2c373b826f3373
         dest-filename: tauri-bundler.crate
       - type: file
         path: prepare-tauri-cli.py

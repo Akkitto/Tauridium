@@ -56,12 +56,12 @@ not a shipped runtime module and does not alter service-webview permissions.
 
 ## Pinned native tooling
 
-data/build-toolchain.json pins the official stable Tauri CLI 2.12.4 and bundler
-2.10.4 crate checksums. Upstream has migrated to ZIP 9; the shared
+data/build-toolchain.json pins the official stable Tauri CLI 2.13.0 and bundler
+2.11.0 crate checksums. Upstream has migrated to ZIP 9; the shared
 `flatpak/prepare-tauri-cli.py` helper verifies both immutable archives, extracts
-only bounded regular files and pins both ZIP dependencies to reviewed 9.1.2.
+only bounded regular files and pins both ZIP dependencies to reviewed 9.9.0.
 It binds the bundler as a local dependency and assigns the distinct CLI identity
-`2.12.4+tauridium.1`. The exact patched lock is separately hash-pinned; it is not
+`2.13.0+tauridium.2`. The exact patched lock is separately hash-pinned; it is not
 represented as upstream's lock. No Cargo registry source is edited. Patch
 preconditions fail closed on drift, and initialization rejects older builders.
 
