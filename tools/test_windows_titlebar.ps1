@@ -53,6 +53,35 @@ public static class ChromeNative {
     finally { if (input!=IntPtr.Zero) CloseDesktop(input); }
   }
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr h,System.Text.StringBuilder name,int length);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr h,System.Text.StringBuilder text,int length);
+  [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr h,int command);
+  private static readonly string WslPromptTitle=System.IO.Path.Combine(Environment.SystemDirectory,"wsl.exe");
+  private static int WslPromptMinimizeRequests;
+  public static int WslPromptRequests {
+    get { return System.Threading.Volatile.Read(ref WslPromptMinimizeRequests); }
+  }
+  public static bool IsHostedWslPrompt(string windowClass,string title) {
+    return windowClass=="CASCADIA_HOSTING_WINDOW_CLASS"
+      && (String.Equals(title,WslPromptTitle,StringComparison.OrdinalIgnoreCase)
+       || String.Equals(title,"Administrator: "+WslPromptTitle,StringComparison.OrdinalIgnoreCase));
+  }
+  public static IDisposable GuardHostedWslPrompt() {
+    // The Windows ARM64 hosted image can repeatedly put its WSL update
+    // prompt above the window under test. runner-images issue #14264.
+    return new System.Threading.Timer(delegate {
+      IntPtr window=GetForegroundWindow();
+      if (window==IntPtr.Zero || IsIconic(window)) return;
+      var name=new System.Text.StringBuilder(128);
+      GetClassName(window,name,name.Capacity);
+      if (name.ToString()!="CASCADIA_HOSTING_WINDOW_CLASS") return;
+      var title=new System.Text.StringBuilder(512);
+      GetWindowText(window,title,title.Capacity);
+      if (IsHostedWslPrompt(name.ToString(),title.ToString()) && GetForegroundWindow()==window
+          && ShowWindowAsync(window,6)) {
+        System.Threading.Interlocked.Increment(ref WslPromptMinimizeRequests);
+      }
+    },null,0,50);
+  }
   [StructLayout(LayoutKind.Sequential)] private struct MouseInput {
     public int X,Y; public uint Data,Flags,Time; public UIntPtr Extra;
   }
@@ -918,7 +947,11 @@ function Test-Service-Menus {
     } finally { Stop-HttpFixtureServer $Server }
   }
 }
+$DesktopGuard = $null
 try {
+  if ($env:RUNNER_ARCH -eq 'ARM64') {
+    $DesktopGuard = [ChromeNative]::GuardHostedWslPrompt()
+  }
   Start-Tauridium
   Check-Menu-Mode $true 'older settings default to a unified title bar'
   Check-Caption
@@ -1006,6 +1039,10 @@ try {
   Write-Test-Diagnostics
   throw
 } finally {
+  if ($null -ne $DesktopGuard) {
+    $DesktopGuard.Dispose()
+    Write-Host "Hosted WSL prompt minimize requests: $([ChromeNative]::WslPromptRequests)"
+  }
   [ChromeNative]::SetThreadDpiAwarenessContext($PreviousDpiContext) | Out-Null
   if ($script:Child -and -not $script:Child.HasExited) {
     [ChromeNative]::PostMessageW($script:Window,0x10,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null
