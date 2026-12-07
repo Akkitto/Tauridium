@@ -6,6 +6,7 @@
   import ServiceSidebar from "./components/ServiceSidebar.svelte";
   import ServiceRow from "./components/ServiceRow.svelte";
   import QuickSwitcher from "./components/QuickSwitcher.svelte";
+  import { quickServiceResults, type QuickSwitcherItem } from "./lib/quickSwitcher";
   import RecentDownloads from "./components/RecentDownloads.svelte";
   import { createWorkspaceEditorController } from "./lib/controllers/workspaceEditor.svelte";
   import { createServiceEditorController } from "./lib/controllers/serviceEditor.svelte";
@@ -265,6 +266,7 @@
 
   let quickSwitcherMode = $state<QuickSwitcherMode | null>(null);
   let quickSwitcherQuery = $state("");
+  let quickSearchAllWorkspaces = $state(false);
   let quickSwitcherIndex = $state(0);
   let lastQuickSwitcherShortcutToggle: { mode: QuickSwitcherMode | null; at: number } = { mode: null, at: 0 };
 
@@ -485,10 +487,7 @@
         .map((workspace) => ({ id: workspace.id, label: workspace.name, kind: "workspace" as const }));
     }
     if (quickSwitcherMode === "service") {
-      return visibleServices
-        .filter((service) => service.isEnabled !== false)
-        .filter((service) => !query || `${serviceLabel(service)} ${service.recipeId}`.toLowerCase().includes(query))
-        .map((service) => ({ id: service.id, label: serviceLabel(service), kind: "service" as const }));
+      return quickServiceResults(sorted, quickSwitcherWorkspaces, activeWorkspace, quickSearchAllWorkspaces, query);
     }
     return [];
   });
@@ -2571,6 +2570,7 @@
       return;
     }
     quickSwitcherMode = mode;
+    quickSearchAllWorkspaces = false;
     quickSwitcherQuery = "";
     quickSwitcherIndex = 0;
     shortcutPending = null;
@@ -2580,13 +2580,14 @@
 
   function closeQuickSwitcher(restore = true) {
     quickSwitcherMode = null;
+    quickSearchAllWorkspaces = false;
     quickSwitcherQuery = "";
     quickSwitcherIndex = 0;
     shortcutPending = null;
     if (restore && view === "service" && activeService) selectService(activeService);
   }
 
-  function selectWorkspace(workspaceId: string | null, remember = true): Service | null {
+  function selectWorkspace(workspaceId: string | null, remember = true, preferredService?: Service): Service | null {
     clearServiceDragSelection();
     clearServiceDragState();
     activeWorkspace = workspaceId;
@@ -2609,13 +2610,9 @@
         }
       });
     }
-    const candidate = sorted.find(
-      (service) =>
-        service.isEnabled !== false &&
-        (!workspaceId ||
-          (workspaces.find((workspace) => workspace.id === workspaceId)?.services ?? []).includes(
-            service.id,
-          )),
+    const memberIds = workspaceId ? new Set(workspaces.find((workspace) => workspace.id === workspaceId)?.services) : null;
+    const candidate = preferredService ?? sorted.find(
+      (service) => service.isEnabled !== false && (!memberIds || memberIds.has(service.id)),
     ) ?? null;
     if (candidate) {
       selectService(candidate);
@@ -2631,14 +2628,18 @@
     selectWorkspace(workspaceId, true);
   }
 
-  function chooseQuickSwitcherItem(item: { id: string; kind: QuickSwitcherMode }) {
-    quickSwitcherMode = null;
-    quickSwitcherQuery = "";
-    quickSwitcherIndex = 0;
+  function chooseQuickSwitcherItem(item: QuickSwitcherItem) {
     if (item.kind === "service") {
-      const service = services.find((candidate) => candidate.id === item.id);
-      if (service) selectService(service);
+      const service = servicesById.get(item.id);
+      const workspace = workspaces.find((candidate) => candidate.id === item.workspaceId);
+      if (!service || service.isEnabled === false
+        || (item.workspaceId !== null && !workspace?.services?.includes(service.id))) return;
+
+      closeQuickSwitcher(false);
+      if (item.workspaceId === activeWorkspace) selectService(service);
+      else selectWorkspace(item.workspaceId, true, service);
     } else {
+      closeQuickSwitcher(false);
       chooseWorkspace(item.id === "__all__" ? null : item.id);
     }
   }
@@ -2760,22 +2761,27 @@
     }
 
     if (quickSwitcherMode) {
+      const target = event.target;
+      const searchFocused = target instanceof HTMLInputElement && target.type === "search";
+      const activateControl = !searchFocused && (event.key === " " || event.key === "Enter")
+        && !event.ctrlKey && !event.metaKey && !event.altKey;
+      if (event.isComposing) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
         closeQuickSwitcher();
-      } else if (handleQuickSwitcherToggleShortcut(event)) {
+      } else if (!activateControl && handleQuickSwitcherToggleShortcut(event)) {
         return;
-      } else if (event.key === "ArrowDown") {
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
+        if (!searchFocused) document.querySelector<HTMLInputElement>(".quick-switcher input[type=search]")?.focus();
         const lastVisible = Math.max(0, Math.min(quickSwitcherItems.length, 100) - 1);
-        quickSwitcherIndex = Math.min(lastVisible, quickSwitcherIndex + 1);
-      } else if (event.key === "ArrowUp") {
+        const direction = event.key === "ArrowDown" ? 1 : -1;
+        quickSwitcherIndex = Math.max(0, Math.min(lastVisible, quickSwitcherIndex + direction));
+      } else if (searchFocused && event.key === "Enter" && quickSwitcherItems.length > 0) {
         event.preventDefault();
-        quickSwitcherIndex = Math.max(0, quickSwitcherIndex - 1);
-      } else if (event.key === "Enter" && quickSwitcherItems[quickSwitcherIndex]) {
-        event.preventDefault();
-        chooseQuickSwitcherItem(quickSwitcherItems[quickSwitcherIndex]);
+        const index = Math.min(quickSwitcherIndex, quickSwitcherItems.length - 1, 99);
+        chooseQuickSwitcherItem(quickSwitcherItems[index]);
       }
       return;
     }
@@ -3270,6 +3276,7 @@
     {chooseQuickSwitcherItem}
     {closeQuickSwitcher}
     bind:quickSwitcherIndex
+    bind:quickSearchAllWorkspaces
     {quickSwitcherItems}
     {quickSwitcherMode}
     bind:quickSwitcherQuery

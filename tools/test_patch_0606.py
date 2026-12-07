@@ -18,8 +18,8 @@ class Patch0606Tests(unittest.TestCase):
   def test_current_service_reuses_workspace_accent_highlight(self) -> None:
     switcher = APP.split('{#if quickSwitcherMode}', 1)[1].split('{#snippet row', 1)[0]
     self.assertIn(
-      '(quickSwitcherMode === "service" && item.id === activeId)',
-      switcher,
+      'item.id === activeId && item.workspaceId === activeWorkspace',
+      APP,
     )
     self.assertIn('class:current=', switcher)
     self.assertIn('aria-current=', switcher)

@@ -15,10 +15,10 @@ APP = read_frontend_source(ROOT)
 class Patch0604Tests(unittest.TestCase):
   def test_current_workspace_is_marked_independently_from_keyboard_cursor(self) -> None:
     switcher = APP.split('{#if quickSwitcherMode}', 1)[1].split('{#snippet row', 1)[0]
-    self.assertIn('class:active={index === quickSwitcherIndex}', switcher)
+    self.assertIn('class:active={index === selectedIndex}', switcher)
     self.assertIn(
-      'quickSwitcherMode === "workspace" && item.id === (activeWorkspace ?? "__all__")',
-      switcher,
+      'item.id === (activeWorkspace ?? "__all__")',
+      APP,
     )
     self.assertIn('class:current=', switcher)
     self.assertIn('aria-current=', switcher)
