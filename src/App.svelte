@@ -686,7 +686,6 @@
     listen("open-add-service", openAdd);
     listen("open-add-workspace", openAddWorkspace);
     listen("open-about", openAbout);
-    listen("open-recent-downloads", openRecentDownloads);
     listen("sign-out", handleLogout);
     listen<string>("shortcut-action", (event) => executeShortcutAction(event.payload as KeybindingAction));
     window.addEventListener("keydown", handleGlobalKeydown, true);
@@ -2961,6 +2960,8 @@
       {me}
       {onServiceAreaDragOver}
       {onServiceAreaDrop}
+      {openRecentDownloads}
+      downloadsOpen={view === "downloads"}
       {services}
       {toggleSidebarCollapsed}
       {visibleServices}

@@ -271,15 +271,12 @@ public static class ChromeNative {
     Input down=new Input(), up=new Input(); down.Data.Mouse.Flags=right?8u:2u; up.Data.Mouse.Flags=right?16u:4u;
     if (SendInput(2,new Input[]{down,up},Marshal.SizeOf(typeof(Input)))!=2) throw new InvalidOperationException("Test pointer input was blocked.");
   }
-  public static IntPtr OwnedPopup(int pid) {
+  public static bool HasPopup(int pid) {
     IntPtr h=IntPtr.Zero;
     while ((h=FindWindowEx(IntPtr.Zero,h,"#32768",null)) != IntPtr.Zero) {
-      uint owner; GetWindowThreadProcessId(h,out owner);
-      if (owner==(uint)pid && IsWindowVisible(h)) return h;
-    }
-    return IntPtr.Zero;
+      uint owner; GetWindowThreadProcessId(h,out owner); if (owner==(uint)pid) return true;
+    } return false;
   }
-  public static bool HasPopup(int pid) { return OwnedPopup(pid)!=IntPtr.Zero; }
 }
 '@
 $script:Child = $null

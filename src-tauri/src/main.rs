@@ -438,13 +438,6 @@ fn build_native_application_menu(
         true,
         shortcut("resetZoom"),
     )?;
-    let recent_downloads = MenuItem::with_id(
-        app,
-        "open-recent-downloads",
-        "Recent Downloads",
-        signed_in,
-        None::<&str>,
-    )?;
     let toggle_sidebar = MenuItem::with_id(
         app,
         "toggle-sidebar",
@@ -466,7 +459,6 @@ fn build_native_application_menu(
         &[
             &reload_svc,
             &reload_app_item,
-            &recent_downloads,
             &PredefinedMenuItem::separator(app)?,
             &zoom_in,
             &zoom_out,
@@ -2773,12 +2765,6 @@ fn main() {
                             hide_service_webviews(app, &state);
                             show_main(app);
                             let _ = app.emit("open-add-workspace", ());
-                        }
-                        "open-recent-downloads" => {
-                            let state = app.state::<AppState>();
-                            hide_service_webviews(app, &state);
-                            show_main(app);
-                            let _ = app.emit_to("main", "open-recent-downloads", ());
                         }
                         "open-about" => {
                             let state = app.state::<AppState>();

@@ -114,7 +114,7 @@ and [OpenDirectory portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc
 
 ## Recent downloads
 
-Open **View → Recent Downloads** to find completed downloads after their
+Open **Downloads** in the sidebar to find completed downloads after their
 notifications disappear, even when download toasts are disabled. The list
 shows the most recent 30 filenames and offers **Show in folder** when the
 native download engine reports a saved location. Full paths stay in memory
