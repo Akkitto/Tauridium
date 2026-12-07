@@ -44,7 +44,7 @@ impl ServiceCreations {
         }
     }
 
-    pub(super) fn cancel_all(&self) {
+    pub(crate) fn cancel_all(&self) {
         self.0.lock().unwrap().retain(|_, slot| {
             if let Some(slot) = slot.upgrade() {
                 slot.cancel();
