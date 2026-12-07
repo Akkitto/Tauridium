@@ -1,9 +1,9 @@
 {
   "cargoAudit": "0.22.2",
   "tauriCli": "2.13.0",
-  "tauriCliBuild": "2.13.0+tauridium.2",
+  "tauriCliBuild": "2.13.0+tauridium.3",
   "tauriBundler": "2.11.0",
   "tauriBundlerCrateSha256": "b1bc7341f90f70d045380cc3ed6c4169f67402c9105cea24ed2c373b826f3373",
   "tauriCliCrateSha256": "a2388e1c127edafac0a8cf3bfaf9e973d3b86e8aa610b78d8e8526c1cbcf93c9",
-  "tauriCliLockSha256": "c2ae3dbdd40e626059e96e852c30772e6c316f5472d18c8e552402c0b1e09653"
+  "tauriCliLockSha256": "1c363575a00d9b49bba85091497c08f09c568aeb8ec63fc971f50a63937c93f7"
 }
