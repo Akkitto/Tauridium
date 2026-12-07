@@ -22,7 +22,23 @@ function Click-Download-Reveal([string]$ButtonName = 'Show in folder') {
 function Open-Recent-Downloads {
   Activate-Tauridium
   Invoke-Control 'View' ([Windows.Automation.ControlType]::MenuItem)
-  Invoke-Control 'Recent Downloads' ([Windows.Automation.ControlType]::MenuItem)
+  # Win32 application submenus live in a separate popup accessibility tree.
+  # Scope the lookup to the popup owned by this exact app process.
+  $Probe = @{ Item = $null }
+  $Name = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Recent Downloads')
+  Wait-For {
+    $Popup = [ChromeNative]::OwnedPopup($script:Child.Id)
+    if ($Popup -eq [IntPtr]::Zero) { return $false }
+    try {
+      $Root = [Windows.Automation.AutomationElement]::FromHandle($Popup)
+      $Probe.Item = $Root.FindFirst([Windows.Automation.TreeScope]::Descendants, $Name)
+      $Probe.Item -and $Probe.Item.Current.IsEnabled
+    } catch [Windows.Automation.ElementNotAvailableException] {
+      $false
+    }
+  } 'Recent Downloads in the app-owned View popup'
+  $Pattern = $Probe.Item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+  $Pattern.Invoke()
   Wait-For { $null -ne (Find-Control 'Close recent downloads' ([Windows.Automation.ControlType]::Button)) } 'recent downloads panel'
 }
 
