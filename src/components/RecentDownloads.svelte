@@ -155,7 +155,7 @@
   ol { margin: 8px 0 12px; padding: 0; list-style: none; }
   li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--border2); }
   bdi { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; user-select: text; }
-  button { padding: 6px 10px; border: 1px solid var(--border2); border-radius: 8px; background: var(--input); color: var(--text2); font: inherit; font-weight: 600; cursor: pointer; }
+  button { padding: 6px 10px; border: 1px solid var(--border2); border-radius: 8px; background: var(--input); color: var(--text2); font-family: inherit; font-size: inherit; font-weight: 600; cursor: pointer; }
   button:enabled:hover { background: var(--hover); border-color: var(--accent); }
   button:disabled { opacity: 0.55; cursor: default; }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
