@@ -111,3 +111,12 @@ normal rendering environment; this smoke is not GPU/Wayland validation.
 Native integration references: [Explorer selection](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shopenfolderandselectitems),
 [FileManager1](https://www.freedesktop.org/wiki/Specifications/file-manager-interface/),
 and [OpenDirectory portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.OpenURI.html).
+
+## Recent downloads
+
+Open **View → Recent Downloads** to find completed downloads after their
+notifications disappear, even when download toasts are disabled. The list
+shows the most recent 30 filenames and offers **Show in folder** when the
+native download engine reports a saved location. Full paths stay in memory
+inside the native application. Clearing the list removes its entries without
+touching the files. Signing out or exiting Tauridium clears the list.

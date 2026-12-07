@@ -119,6 +119,13 @@ pub(crate) struct Completion {
     pub(crate) can_show_in_folder: bool,
 }
 
+pub(crate) fn completion_filename(path: Option<&Path>, fallback: &str) -> String {
+    path.and_then(Path::file_name)
+        .map(|name| display_text(&name.to_string_lossy()))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| display_text(fallback))
+}
+
 pub(crate) fn completion(
     settings: &Value,
     path: Option<&Path>,
@@ -136,14 +143,9 @@ pub(crate) fn completion(
         .and_then(Value::as_u64)
         .unwrap_or(2)
         .clamp(1, 10) as usize;
-    let filename = path
-        .and_then(Path::file_name)
-        .map(|name| display_text(&name.to_string_lossy()))
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| display_text(fallback));
     Some(Completion {
         id: 0,
-        filename,
+        filename: completion_filename(path, fallback),
         location: path
             .and_then(|path| location_text(&path.to_string_lossy(), mode, levels, cfg!(windows))),
         location_label: if mode == "directory" {

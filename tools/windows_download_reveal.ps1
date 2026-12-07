@@ -1,9 +1,9 @@
 # A reveal is a desktop activation request; exercise genuine user input.
-function Click-Download-Reveal {
+function Click-Download-Reveal([string]$ButtonName = 'Show in folder') {
   Activate-Tauridium
   $Click=@{ Point=$null }
   Wait-For {
-    $Button=Find-Control 'Show in folder' ([Windows.Automation.ControlType]::Button)
+    $Button=Find-Control $ButtonName ([Windows.Automation.ControlType]::Button)
     if (-not $Button -or $Button.Current.IsOffscreen -or -not $Button.Current.IsEnabled) { return $false }
     $Bounds=$Button.Current.BoundingRectangle
     if ($Bounds.IsEmpty -or $Bounds.Width -le 0 -or $Bounds.Height -le 0) { return $false }
@@ -19,6 +19,13 @@ function Click-Download-Reveal {
   [ChromeNative]::ClickPoint($script:Window,$Click.Point.X,$Click.Point.Y,$false)
 }
 
+function Open-Recent-Downloads {
+  Activate-Tauridium
+  Invoke-Control 'View' ([Windows.Automation.ControlType]::MenuItem)
+  Invoke-Control 'Recent Downloads' ([Windows.Automation.ControlType]::MenuItem)
+  Wait-For { $null -ne (Find-Control 'Close recent downloads' ([Windows.Automation.ControlType]::Button)) } 'recent downloads panel'
+}
+
 # Called only by the fresh-host Windows GUI gate; uses synthetic files only.
 function Test-Download-Reveal {
   $Fixture=Join-Path $Output 'synthetic-download'
@@ -31,13 +38,12 @@ function Test-Download-Reveal {
   [IO.File]::WriteAllText((Join-Path $Fixture 'payload.bin'),$Payload,$Utf8)
   [IO.File]::WriteAllText((Join-Path $Fixture 'fixture.html'),
     ('<!doctype html><meta charset="utf-8"><h1>Download selection fixture</h1><a href="/payload.bin" download="'+$Filename+'">Download selection fixture file</a>'),$Utf8)
-  $Listener=New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback,0)
-  $Listener.Start(); $Port=$Listener.LocalEndpoint.Port; $Listener.Stop()
-  $Server=Start-HttpFixtureServer -Python (Get-Command python.exe -ErrorAction Stop).Source -Directory $Fixture -Port $Port
+  $Server=Start-HttpFixtureServer -Python (Get-Command python.exe -ErrorAction Stop).Source -Directory $Fixture
   $Explorer=$null
   $Shell=$null
   try {
-    Wait-HttpFixtureServer $Server
+    Wait-HttpFixtureServer $Server -Seconds 30
+    $Port=$Server.Port
     $Services=@(@{id='download-fixture';name='Download fixture';recipeId='custom-website';isEnabled=$true;isLocalRecipe=$true;order=0;customUrl="http://127.0.0.1:$Port/fixture.html"})
     [IO.File]::WriteAllText((Join-Path $ProfileRoot 'local_profile.json'),(@{version=1;services=$Services;workspaces=@()} | ConvertTo-Json -Depth 6),$Utf8)
     $Config=Read-Settings
@@ -132,13 +138,37 @@ function Test-Download-Reveal {
     $Explorer.Quit(); $Explorer=$null
     Activate-Tauridium
     Wait-For { $null -ne (Find-Control 'File shown in folder.') } 'reveal acknowledgement without dismissing the notification'
-    Move-Item -LiteralPath $Expected -Destination (Join-Path $Destination 'moved.txt')
+    $Moved=Join-Path $Destination 'moved.txt'
+    Move-Item -LiteralPath $Expected -Destination $Moved
     Click-Download-Reveal
     Wait-For { $null -ne (Find-Control 'This download is no longer at its saved location. It may have been moved or deleted.') } 'moved-file explanation'
     Check ($null -ne (Find-Control 'Show in folder')) 'moved-file failure retains the retry action'
     Invoke-Control 'Dismiss download notification'
     Wait-For { $null -eq (Find-Control 'Show in folder') } 'dismissed download action'
     Check $true 'completed downloads reveal safely and moved files remain dismissible'
+
+    Open-Recent-Downloads
+    $HistoryButton="Show in folder: $Filename"
+    Click-Download-Reveal $HistoryButton
+    Wait-For { $null -ne (Find-Control 'This download is no longer at its saved location. It may have been moved or deleted.') } 'moved file feedback from recent downloads'
+    Invoke-Control 'Clear list'
+    Wait-For { $null -ne (Find-Control 'No recent downloads.') } 'cleared recent download list'
+    Check ([IO.File]::ReadAllText($Moved) -ceq $Payload) 'clearing recent downloads preserves files'
+    Stop-Tauridium
+
+    $Config=Read-Settings
+    $Config.downloadToasts=$false
+    [IO.File]::WriteAllText($Settings,($Config | ConvertTo-Json -Depth 12),$Utf8)
+    Start-Tauridium
+    Wait-For { $null -ne (Find-Control 'Download selection fixture file' ([Windows.Automation.ControlType]::Hyperlink)) } 'ready download fixture after restart'
+    Open-Recent-Downloads
+    Wait-For { $null -ne (Find-Control 'No recent downloads.') } 'recent downloads are empty after restart'
+    Invoke-Control 'Close recent downloads'
+    Invoke-Control 'Download selection fixture file' ([Windows.Automation.ControlType]::Hyperlink)
+    Wait-For { Test-Path -LiteralPath $Expected -PathType Leaf } 'real download with completion toasts disabled'
+    Open-Recent-Downloads
+    Wait-For { $null -ne (Find-Control $HistoryButton ([Windows.Automation.ControlType]::Button)) } 'recent download is listed with completion toasts disabled'
+    Check ($null -eq (Find-Control 'Dismiss download notification')) 'recent downloads do not enable completion toasts'
     Stop-Tauridium
   } finally {
     try {

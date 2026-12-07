@@ -32,6 +32,7 @@ mod portable;
 mod privacy;
 mod private_file;
 mod proton_compat;
+mod recent_downloads;
 mod recipe_source;
 mod recipes;
 mod service_badges;
@@ -437,6 +438,13 @@ fn build_native_application_menu(
         true,
         shortcut("resetZoom"),
     )?;
+    let recent_downloads = MenuItem::with_id(
+        app,
+        "open-recent-downloads",
+        "Recent Downloads",
+        signed_in,
+        None::<&str>,
+    )?;
     let toggle_sidebar = MenuItem::with_id(
         app,
         "toggle-sidebar",
@@ -458,6 +466,7 @@ fn build_native_application_menu(
         &[
             &reload_svc,
             &reload_app_item,
+            &recent_downloads,
             &PredefinedMenuItem::separator(app)?,
             &zoom_in,
             &zoom_out,
@@ -1503,6 +1512,8 @@ async fn delete_workspace(
 
 #[tauri::command]
 async fn logout(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.creations.cancel_all();
+    recent_downloads::clear(&app);
     state.known_services.lock().unwrap().clear();
     *state.server.lock().unwrap() = None;
     *state.token.lock().unwrap() = None;
@@ -2583,6 +2594,7 @@ fn main() {
         )
         .manage(AppState::default())
         .manage(download_toast::DownloadToastState::default())
+        .manage(recent_downloads::RecentDownloads::default())
         .manage(service_menu::ServiceMenuState::default())
         .manage(window_chrome::WindowChromeState::default())
         .setup(move |app| {
@@ -2762,6 +2774,12 @@ fn main() {
                             show_main(app);
                             let _ = app.emit("open-add-workspace", ());
                         }
+                        "open-recent-downloads" => {
+                            let state = app.state::<AppState>();
+                            hide_service_webviews(app, &state);
+                            show_main(app);
+                            let _ = app.emit_to("main", "open-recent-downloads", ());
+                        }
                         "open-about" => {
                             let state = app.state::<AppState>();
                             hide_service_webviews(app, &state);
@@ -2923,6 +2941,9 @@ fn main() {
             service_menu::measure_service_menu,
             service_menu::dismiss_service_menu,
             service_menu::choose_service_menu,
+            recent_downloads::get_recent_downloads,
+            recent_downloads::clear_recent_downloads,
+            recent_downloads::reveal_recent_download,
             download_toast::get_download_toast,
             download_toast::show_download_in_folder,
             download_toast::dismiss_download_toast,
