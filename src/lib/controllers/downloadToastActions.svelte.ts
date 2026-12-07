@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { DownloadCompletion } from "../downloadToast";
+import { downloadRevealFailure, downloadRevealStatus, type DownloadRevealOutcome } from "../downloadReveal";
 
 interface Host {
   current: () => DownloadCompletion | null | undefined;
@@ -27,26 +28,15 @@ export function createDownloadToastActions(host: Host) {
       if (action === "dismiss") {
         await invoke("dismiss_download_toast", { id });
       } else {
-        const outcome = await invoke<"shown" | "cancelled" | "folderOpened">("show_download_in_folder", { id });
-        const message = outcome === "shown"
-          ? "File shown in folder."
-          : outcome === "cancelled"
-            ? "Show in folder cancelled."
-            : outcome === "folderOpened"
-              ? "Folder opened. The file may not be selected."
-              : null;
-        if (!message) throw new Error("Invalid reveal result");
+        const outcome = await invoke<DownloadRevealOutcome>("show_download_in_folder", { id });
+        const message = downloadRevealStatus(outcome);
         if (host.current()?.id === id) status = message;
       }
     } catch (error) {
       if (host.current()?.id === id) {
         failure = action === "dismiss"
           ? "Unable to dismiss the notification. Please try again."
-          : error === "missing"
-            ? "This download is no longer at its saved location. It may have been moved or deleted."
-            : error === "stale"
-              ? "This download notification is no longer available. Dismiss it and try a newer notification."
-              : "Unable to show the download. Check that a file manager is available, then try again.";
+          : downloadRevealFailure(error, "This download notification is no longer available. Dismiss it and try a newer notification.");
       }
     } finally {
       busy = false;

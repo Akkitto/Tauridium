@@ -8,6 +8,8 @@
     me: MeUser;
     onServiceAreaDragOver: (e: DragEvent) => void;
     onServiceAreaDrop: (e: DragEvent) => Promise<void>;
+    openRecentDownloads: () => void;
+    downloadsOpen: boolean;
     services: Service[];
     toggleSidebarCollapsed: () => void;
     visibleServices: Service[];
@@ -22,6 +24,8 @@
     me,
     onServiceAreaDragOver,
     onServiceAreaDrop,
+    openRecentDownloads,
+    downloadsOpen,
     services,
     toggleSidebarCollapsed,
     visibleServices,
@@ -63,6 +67,14 @@
         </div>
       </div>
 
+      <button class="downloads-button" type="button" aria-label="Recent downloads" title="Recent downloads"
+        aria-current={downloadsOpen ? "page" : undefined} onclick={openRecentDownloads}>
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M10 3v9m-3.5-3.5L10 12l3.5-3.5M4 13v3.5h12V13"></path>
+        </svg>
+        {#if !appSettings.sidebarCollapsed}<span>Downloads</span>{/if}
+      </button>
+
       <div class="count">
         {services.length} services · {workspaces.length} workspaces{#if appVer} · <span class="ver">v{appVer}</span>{/if}
       </div>
@@ -101,6 +113,15 @@
   .sidebar.collapsed .svclist { gap: var(--collapsed-service-gap, 2px); }
   .sidebar.collapsed .svclist { width: 42px; }
   .svclist { display: flex; flex: none; flex-direction: column; gap: var(--expanded-service-gap, 2px); padding-right: 0; }
+  .downloads-button {
+    display: flex; align-items: center; gap: 7px; flex: none; min-height: 32px;
+    padding: 4px 8px; border: 1px solid transparent; border-radius: 8px;
+    background: transparent; color: var(--muted); font-family: inherit; font-size: inherit; cursor: pointer;
+  }
+  .downloads-button:hover, .downloads-button[aria-current] { border-color: var(--border); background: var(--hover); color: var(--text2); }
+  .downloads-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .downloads-button svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .sidebar.collapsed .downloads-button { width: 42px; justify-content: center; }
   .count { font-size: 11px; color: var(--muted2); }
   .ver { font-weight: 700; color: var(--muted); }
 

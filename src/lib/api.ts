@@ -1,5 +1,16 @@
 import type { PreloadOutcome } from "./controllers/servicePreload";
 import { invoke } from "@tauri-apps/api/core";
+import type { DownloadRevealOutcome } from "./downloadReveal";
+
+export interface RecentDownload {
+  id: number;
+  filename: string;
+  canShowInFolder: boolean;
+}
+
+export const getRecentDownloads = () => invoke<RecentDownload[]>("get_recent_downloads");
+export const clearRecentDownloads = () => invoke<void>("clear_recent_downloads");
+export const revealRecentDownload = (id: number) => invoke<DownloadRevealOutcome>("reveal_recent_download", { id });
 
 // Models mirror the Ferdium server API (/v1).
 export interface MeUser {

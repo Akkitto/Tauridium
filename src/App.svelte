@@ -6,6 +6,7 @@
   import ServiceSidebar from "./components/ServiceSidebar.svelte";
   import ServiceRow from "./components/ServiceRow.svelte";
   import QuickSwitcher from "./components/QuickSwitcher.svelte";
+  import RecentDownloads from "./components/RecentDownloads.svelte";
   import { createWorkspaceEditorController } from "./lib/controllers/workspaceEditor.svelte";
   import { createServiceEditorController } from "./lib/controllers/serviceEditor.svelte";
   import { createAuthController } from "./lib/controllers/auth.svelte";
@@ -2213,6 +2214,17 @@
     }
   }
 
+  function openRecentDownloads() {
+    if (!me) return;
+    closeServiceContextMenu();
+    if (quickSwitcherMode) closeQuickSwitcher(false);
+    error = null;
+    view = "downloads";
+    void hideServices().catch(() => {
+      if (view === "downloads") error = "Unable to show recent downloads.";
+    });
+  }
+
   function openAppSettings() {
     closeServiceContextMenu();
     error = null;
@@ -2768,6 +2780,13 @@
       return;
     }
 
+    if (view === "downloads" && event.key === "Escape" && !event.isComposing) {
+      event.preventDefault();
+      event.stopPropagation();
+      backToService();
+      return;
+    }
+
     if (view === "appSettings" && !event.isComposing && (event.ctrlKey || event.metaKey)
       && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
       event.preventDefault(); event.stopPropagation();
@@ -2941,6 +2960,8 @@
       {me}
       {onServiceAreaDragOver}
       {onServiceAreaDrop}
+      {openRecentDownloads}
+      downloadsOpen={view === "downloads"}
       {services}
       {toggleSidebarCollapsed}
       {visibleServices}
@@ -3029,6 +3050,11 @@
         {saveRecipe}
         {setRecipeName}
       />
+      {:else if view === "downloads"}
+        <div class="panel downloads-panel">
+          <RecentDownloads onclose={backToService} />
+          {#if error}<p class="error">{error}</p>{/if}
+        </div>
       {:else if view === "appSettings"}
         <div class="panel settings-panel">
           <div class="panel-head settings-head">
@@ -3331,6 +3357,7 @@
     display: flex; flex-direction: column; gap: 14px;
   }
   .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .downloads-panel { min-height: 0; min-width: 0; }
   .panel-head h2 { margin: 0; font-size: 18px; }
 
   .settings-panel {

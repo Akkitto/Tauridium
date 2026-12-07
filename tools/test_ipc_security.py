@@ -21,6 +21,7 @@ class IpcSecurityTests(unittest.TestCase):
     arrays = re.findall(r"commands\.allow\s*=\s*(\[[^\]]*\])", permissions)
     main, toast, titlebar, menu = (set(json.loads(value)) for value in arrays)
     self.assertEqual(main | toast | titlebar | menu, names)
+    self.assertTrue({"get_recent_downloads", "clear_recent_downloads", "reveal_recent_download"} <= main)
     self.assertEqual(main & titlebar, {"get_window_chrome"})
     self.assertFalse(toast & titlebar)
     self.assertEqual(titlebar, {"get_window_chrome", "open_window_menu", "focus_window_content"})

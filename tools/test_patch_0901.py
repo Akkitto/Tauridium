@@ -26,7 +26,10 @@ class DownloadToastReleaseTests(unittest.TestCase):
     requested, finished = handler.split('DownloadEvent::Finished', 1)
     self.assertNotIn('download_toast::completed', requested)
     self.assertIn('success: true', finished)
-    self.assertIn('download_toast::completed(webview.app_handle(), path.as_deref(), &filename)', finished)
+    self.assertIn('let app = webview.app_handle()', finished)
+    self.assertIn('download_toast::completed(app, path.as_deref(), &filename)', finished)
+    self.assertNotIn('recent_downloads::record', requested)
+    self.assertIn('recent_downloads::record(app, path.as_deref(), &filename)', finished)
     self.assertNotIn('reqwest', handler)
     self.assertIn('show_system_notification', finished)
 
