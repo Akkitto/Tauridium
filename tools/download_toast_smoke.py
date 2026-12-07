@@ -134,12 +134,20 @@ def main() -> int:
       time.sleep(0.1)
     raise RuntimeError(f"Timed out waiting for {label}")
 
-  def screenshot(window: str, name: str) -> tuple[str, list[dict]]:
+  def screenshot(window: str, name: str, *, toast_only: bool = False) -> tuple[str, list[dict]]:
     png = output / f"{name}.png"
     subprocess.run(["magick", "import", "-window", window, str(png)], check=True, timeout=10)
-    # Upscale small native UI text for OCR without changing the captured evidence
-    # or relaxing path/privacy assertions. Convert coordinates back for clicks.
-    enlarged = subprocess.run(["magick", str(png), "-resize", "200%", "png:-"], capture_output=True, check=True, timeout=10)
+    # Read the centered toast's area independently of the sidebar. The image
+    # artifact remains a full screenshot and OCR coordinates stay window-relative.
+    args = ["magick", str(png)]
+    left = top = 0
+    if toast_only:
+      dimensions = subprocess.check_output(["magick", "identify", "-format", "%w %h", str(png)], text=True, timeout=10)
+      width, height = map(int, dimensions.split())
+      cropped_width, cropped_height = min(width, 520), min(height, 260)
+      left, top = (width - cropped_width) // 2, height - cropped_height
+      args.extend(["-crop", f"{cropped_width}x{cropped_height}+{left}+{top}", "+repage"])
+    enlarged = subprocess.run([*args, "-resize", "200%", "png:-"], capture_output=True, check=True, timeout=10)
     # Sparse layout finds sidebar text; automatic segmentation also reads
     # compact bordered action buttons. Preserve both sets of real OCR evidence.
     rows = []
@@ -149,6 +157,8 @@ def main() -> int:
     for row in rows:
       for key in ("left", "top", "width", "height"):
         row[key] = str(round(int(row[key]) / 2))
+      row["left"] = str(int(row["left"]) + left)
+      row["top"] = str(int(row["top"]) + top)
     text = " ".join(row["text"] for row in rows if row.get("text", "").strip())
     (output / f"{name}.txt").write_text(text + "\n", encoding="utf-8")
     return text, rows
@@ -259,12 +269,13 @@ def main() -> int:
                 else:
                   raise RuntimeError("A failed transfer suppressed a later successful download")
             else:
+              text, rows = screenshot(window, name, toast_only=True)
               deadline = time.monotonic() + 30
               while "Download complete" not in text and time.monotonic() < deadline:
                 if process.poll() is not None:
                   raise RuntimeError(f"Production app exited: {process.returncode}; see {name}.log")
                 time.sleep(0.5)
-                text, rows = screenshot(window, name)
+                text, rows = screenshot(window, name, toast_only=True)
               if "Download complete" not in text or "alpha.txt" not in text:
                 raise RuntimeError(f"Actual downloaded file was not visibly notified: {text}")
               compact_text = "".join(text.split())
@@ -303,14 +314,14 @@ def main() -> int:
                 xdo("windowraise", window)
                 xdo("windowfocus", "--sync", window)
                 time.sleep(0.5)
-                text, _ = screenshot(window, "reveal-success")
+                text, _ = screenshot(window, "reveal-success", toast_only=True)
                 if "File shown in folder." not in text or "alpha.txt" not in text:
                   raise RuntimeError(f"Reveal lost the notification or did not acknowledge success: {text}")
                 (destination / "alpha.txt").rename(destination / "moved-alpha.txt")
                 click_word(window, "Show", "reveal-missing-click")
                 deadline = time.monotonic() + 30
                 while time.monotonic() < deadline:
-                  text, _ = screenshot(window, "reveal-missing")
+                  text, _ = screenshot(window, "reveal-missing", toast_only=True)
                   if "moved or deleted" in text:
                     break
                   time.sleep(0.5)
@@ -323,13 +334,13 @@ def main() -> int:
                   click_word(window, filename, f"{name}-{filename}-before")
                   verify_file(destination / f"{filename}.txt")
                 time.sleep(0.5)
-                text, _ = screenshot(window, f"{name}-waiting")
+                text, _ = screenshot(window, f"{name}-waiting", toast_only=True)
                 if "alpha.txt" not in text or "2 more downloads waiting" not in text:
                   raise RuntimeError(f"Simultaneous downloads did not queue: {text}")
                 xdo("key", "ctrl+Tab")
                 wait_for(lambda: services[1]["id"] in ready, "newly created second service")
                 time.sleep(0.5)
-                text, rows = screenshot(window, f"{name}-restacked")
+                text, rows = screenshot(window, f"{name}-restacked", toast_only=True)
                 if "alpha.txt" not in text:
                   raise RuntimeError("New service covered the notification")
                 for expected in ("beta.txt", "gamma.txt"):
@@ -337,19 +348,19 @@ def main() -> int:
                   xdo("mousemove", "--sync", "781", str(int(row["top"]) + int(row["height"]) // 2 + 6))
                   xdo("click", "1")
                   time.sleep(0.5)
-                  text, rows = screenshot(window, f"{name}-next-{expected}")
+                  text, rows = screenshot(window, f"{name}-next-{expected}", toast_only=True)
                   if expected not in text:
                     raise RuntimeError(f"Dismissing toast skipped a download: {text}")
                 xdo("windowsize", window, "760", "520")
                 time.sleep(0.5)
-                text, _ = screenshot(window, f"{name}-resized")
+                text, _ = screenshot(window, f"{name}-resized", toast_only=True)
                 if "gamma.txt" not in text:
                   raise RuntimeError("Resizing covered or lost the toast")
               if mode == "timed":
                 heading = max((row for row in rows if row["text"] == "Download"), key=lambda row: int(row["top"]))
                 xdo("mousemove", "--sync", str(int(heading["left"]) + int(heading["width"]) // 2), str(int(heading["top"]) + int(heading["height"]) // 2))
                 time.sleep(8.5)
-                text, _ = screenshot(window, f"{name}-hover-paused")
+                text, _ = screenshot(window, f"{name}-hover-paused", toast_only=True)
                 if "Download complete" not in text:
                   raise RuntimeError("Notification expired while hovered")
                 xdo("mousemove", "--sync", "40", "40")
