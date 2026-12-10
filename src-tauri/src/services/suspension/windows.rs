@@ -1385,18 +1385,25 @@ mod tests {
                 "window.marker"
             };
             let load_deadline = Instant::now() + Duration::from_secs(8);
-            loop {
-                pump_for(Duration::from_millis(150));
-                if evaluate(&view, marker) == 42 {
-                    break;
-                }
-                if Instant::now() >= load_deadline {
-                    let activity = monitor.activity.borrow();
-                    panic!("{route} did not load: pending={} observed={} started={} document_ready={} outstanding={}",
-                        monitor.initial_navigation.borrow().is_some(), activity.observed,
-                        activity.started, activity.document_ready, monitor.observations_starting.get());
-                }
+            // Rely on the native navigation event before issuing ExecuteScript.
+            // A probe submitted during the blank-to-fixture transition can
+            // still be pending in the document that the renderer discards.
+            while !monitor.activity.borrow().document_ready && Instant::now() < load_deadline {
+                pump_for(Duration::from_millis(20));
             }
+            {
+                let activity = monitor.activity.borrow();
+                assert!(
+                    activity.document_ready,
+                    "{route} did not load: pending={} observed={} started={} outstanding={}",
+                    monitor.initial_navigation.borrow().is_some(),
+                    activity.observed,
+                    activity.started,
+                    monitor.observations_starting.get()
+                );
+            }
+            assert_visibility(&view, true, route);
+            assert_eq!(evaluate(&view, marker), 42, "fixture marker for {route}");
             if observed_work {
                 let deadline = Instant::now() + Duration::from_secs(6);
                 loop {
