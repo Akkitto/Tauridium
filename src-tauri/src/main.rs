@@ -806,6 +806,7 @@ async fn login(
         *state.local_mode.lock().unwrap() = false;
         *state.local_profile.lock().unwrap() = local_profile;
     }
+    recent_downloads::begin_session(&app, Some((&base, &me)));
     Ok(session_warning(me, warning))
 }
 
@@ -820,6 +821,7 @@ async fn start_local_session(app: AppHandle, state: State<'_, AppState>) -> Resu
         *state.local_mode.lock().unwrap() = true;
         *state.local_profile.lock().unwrap() = profile;
     }
+    recent_downloads::begin_session(&app, None);
     Ok(session_warning(local_user(), warning))
 }
 
@@ -836,6 +838,7 @@ async fn restore_session(app: AppHandle, state: State<'_, AppState>) -> Result<V
             *state.token.lock().unwrap() = None;
             *state.local_mode.lock().unwrap() = true;
             *state.local_profile.lock().unwrap() = profile;
+            recent_downloads::begin_session(&app, None);
             return Ok(session_warning(local_user(), warning));
         }
         credentials::SavedSession::Server {
@@ -865,10 +868,11 @@ async fn restore_session(app: AppHandle, state: State<'_, AppState>) -> Result<V
                 return Err("Account response is invalid".into());
             }
             state.known_services.lock().unwrap().clear();
-            *state.server.lock().unwrap() = Some(server);
+            *state.server.lock().unwrap() = Some(server.clone());
             *state.token.lock().unwrap() = Some(token);
             *state.local_mode.lock().unwrap() = false;
             *state.local_profile.lock().unwrap() = local_profile;
+            recent_downloads::begin_session(&app, Some((&server, &me)));
             Ok(session_warning(me, warning))
         }
         Ok(r) if r.status().as_u16() == 401 || r.status().as_u16() == 403 => {
@@ -1505,7 +1509,7 @@ async fn delete_workspace(
 #[tauri::command]
 async fn logout(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     state.creations.cancel_all();
-    recent_downloads::clear(&app);
+    recent_downloads::end_session(&app);
     state.known_services.lock().unwrap().clear();
     *state.server.lock().unwrap() = None;
     *state.token.lock().unwrap() = None;
@@ -2929,6 +2933,7 @@ fn main() {
             service_menu::dismiss_service_menu,
             service_menu::choose_service_menu,
             recent_downloads::get_recent_downloads,
+            recent_downloads::set_recent_download_retention,
             recent_downloads::clear_recent_downloads,
             recent_downloads::reveal_recent_download,
             download_toast::get_download_toast,
@@ -2943,6 +2948,9 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("failed to launch the Tauri application")
         .run(|_app, _event| {
+            if matches!(&_event, tauri::RunEvent::Exit) {
+                recent_downloads::flush_on_exit(_app);
+            }
             // Clicking the dock icon on macOS shows the window again.
             // RunEvent::Reopen exists only on macOS, so gate it to compile elsewhere.
             #[cfg(target_os = "macos")]

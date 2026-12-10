@@ -29,7 +29,7 @@ class DownloadToastReleaseTests(unittest.TestCase):
     self.assertIn('let app = webview.app_handle()', finished)
     self.assertIn('download_toast::completed(app, path.as_deref(), &filename)', finished)
     self.assertNotIn('recent_downloads::record', requested)
-    self.assertIn('recent_downloads::record(app, path.as_deref(), &filename)', finished)
+    self.assertRegex(finished, r'recent_downloads::record\(\s*app,\s*download_epoch,\s*path\.as_deref\(\),\s*&filename,?\s*\)')
     self.assertNotIn('reqwest', handler)
     self.assertIn('show_system_notification', finished)
 

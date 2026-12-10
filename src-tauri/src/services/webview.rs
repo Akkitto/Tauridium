@@ -581,6 +581,7 @@ pub(super) async fn create_service_webview(
     // changes apply immediately without recreating this webview.
     let download_service_id = service_id.to_string();
     let download_creation = creation.clone();
+    let download_epoch = crate::recent_downloads::session_epoch(win.app_handle());
     builder = builder.on_download(move |webview, event| match event {
         DownloadEvent::Requested { url, destination } => {
             let app = webview.app_handle().clone();
@@ -631,9 +632,16 @@ pub(super) async fn create_service_webview(
             );
             let _ = show_system_notification(webview.app_handle(), "Tauridium", Some(&message));
             let app = webview.app_handle();
-            if download_creation.commit(|| {
-                crate::recent_downloads::record(app, path.as_deref(), &filename);
-            }) {
+            let mut recorded = false;
+            download_creation.commit(|| {
+                recorded = crate::recent_downloads::record(
+                    app,
+                    download_epoch,
+                    path.as_deref(),
+                    &filename,
+                );
+            });
+            if recorded {
                 crate::recent_downloads::changed(app);
             }
             download_toast::completed(app, path.as_deref(), &filename);

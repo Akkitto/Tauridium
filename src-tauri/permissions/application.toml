@@ -29,6 +29,7 @@ commands.allow = [
   "set_service_flags",
   "request_unread_snapshot",
   "get_recent_downloads",
+  "set_recent_download_retention",
   "clear_recent_downloads",
   "reveal_recent_download",
   "update_service",
