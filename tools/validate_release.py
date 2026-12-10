@@ -1882,7 +1882,7 @@ def main() -> int:
 
   patch_0604 = read("tools/test_patch_0604.py")
   for marker in (
-    'quickSwitcherMode === "workspace" && item.id === (activeWorkspace ?? "__all__")',
+    'item.id === (activeWorkspace ?? "__all__")',
     'class:current=',
     'aria-current=',
     '.quick-switcher-item.current { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }',
@@ -1926,7 +1926,7 @@ def main() -> int:
 
   patch_0606 = read("tools/test_patch_0606.py")
   for marker in (
-    '(quickSwitcherMode === "service" && item.id === activeId)',
+    'item.id === activeId && item.workspaceId === activeWorkspace',
     'if (quickSwitcherMode === mode)',
     'handleQuickSwitcherToggleShortcut(event)',
     'bindingStrokes(appSettings.keybindings[action] ?? "")',

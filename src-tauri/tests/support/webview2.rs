@@ -91,6 +91,7 @@ pub fn pump_for(duration: std::time::Duration) {
     }
 }
 
+#[track_caller]
 pub fn await_native<T>(receiver: std::sync::mpsc::Receiver<T>) -> T {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
@@ -105,6 +106,7 @@ pub fn await_native<T>(receiver: std::sync::mpsc::Receiver<T>) -> T {
     }
 }
 
+#[track_caller]
 pub fn evaluate(view: &WebView, script: &str) -> serde_json::Value {
     let (send, receive) = std::sync::mpsc::channel();
     view.evaluate_script_with_callback(script, move |result| {

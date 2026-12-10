@@ -10,7 +10,7 @@ export type SettingsTab = typeof SETTINGS_TABS[number][0];
 
 export const KEYBINDING_SETTINGS = [
   ["quickWorkspaceSwitch", "Quick workspace switcher", "Search and switch workspaces."],
-  ["quickServiceSwitch", "Quick service search", "Search and switch services in the active workspace."],
+  ["quickServiceSwitch", "Quick service search", "Search services in the active workspace or across all workspaces."],
   ["openSettings", "Open Settings", "Open Tauridium application settings."],
   ["addService", "Add service", "Open the add-service screen."],
   ["addWorkspace", "Add workspace", "Create a new workspace."],
