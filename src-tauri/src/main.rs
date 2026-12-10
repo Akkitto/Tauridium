@@ -2865,6 +2865,7 @@ fn main() {
             services::lifecycle::show_service,
             services::lifecycle::preload_service,
             services::lifecycle::set_service_suspension,
+            services::suspension::get_service_lifecycle,
             get_service_icon,
             copy_service_icon_cache,
             fetch_workspace_icon_url,

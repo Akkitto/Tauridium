@@ -837,6 +837,9 @@ function Test-Service-Pixel([int]$X,[int]$Y) {
 function Test-Service-Menus {
   $Fixture=Join-Path $Output 'synthetic-service'; [IO.Directory]::CreateDirectory($Fixture) | Out-Null
   [IO.File]::WriteAllText((Join-Path $Fixture 'fixture.html'),'<!doctype html><meta charset="utf-8"><style>html,body{margin:0;min-height:100%;background:#20e0a0;color:#111}</style><h1>REAL NATIVE SERVICE VIEW</h1><p>Account-free service menu fixture</p>',$Utf8)
+  $BetaFixture=(Join-Path $Fixture 'fixture-beta.html')
+  $BetaPage=[IO.File]::ReadAllText((Join-Path $Fixture 'fixture.html')) -replace 'Account-free service menu fixture','BETA LIFECYCLE FIXTURE'
+  [IO.File]::WriteAllText($BetaFixture,$BetaPage,$Utf8)
   $Python=(Get-Command python.exe -ErrorAction Stop).Source
   $Server=Start-HttpFixtureServer -Python $Python -Directory $Fixture
   try {
@@ -844,7 +847,7 @@ function Test-Service-Menus {
     $Port = $Server.Port
     $Services=@(
       @{id='menu-alpha';name='Alpha fixture';recipeId='custom-website';isEnabled=$true;isLocalRecipe=$true;order=0;customUrl="http://127.0.0.1:$Port/fixture.html?alpha"},
-      @{id='menu-beta';name='Beta fixture';recipeId='custom-website';isEnabled=$true;isLocalRecipe=$true;order=1;customUrl="http://127.0.0.1:$Port/fixture.html?beta"}
+      @{id='menu-beta';name='Beta fixture';recipeId='custom-website';isEnabled=$true;isLocalRecipe=$true;isNotificationEnabled=$true;order=1;customUrl="http://127.0.0.1:$Port/fixture-beta.html"}
     )
     [IO.File]::WriteAllText((Join-Path $ProfileRoot 'session.json'),'{"mode":"local","version":1}',$Utf8)
     [IO.File]::WriteAllText((Join-Path $ProfileRoot 'local_profile.json'),(@{version=1;services=$Services;workspaces=@()} | ConvertTo-Json -Depth 6),$Utf8)
@@ -853,6 +856,7 @@ function Test-Service-Menus {
       foreach ($Entry in @{
         unifiedTitleBar=($Mode -ne 'classic'); prettyServiceContextMenu=($Mode -ne 'native');
         preloadServices=$false; fetchMissingServiceIcons=$false; serviceZoomLevels=@{}; theme='dark'; closeToSystemTray=$false
+        adaptiveWebviewLifecycle=($Mode -eq 'unified')
       }.GetEnumerator()) { $Config | Add-Member -NotePropertyName $Entry.Key -NotePropertyValue $Entry.Value -Force }
       [IO.File]::WriteAllText($Settings,($Config | ConvertTo-Json -Depth 12),$Utf8)
       Start-Tauridium
@@ -929,6 +933,19 @@ function Test-Service-Menus {
       Wait-For { $null -eq (Visible-Service-Item 'Duplicate') } 'resize dismisses styled popup'
       [ChromeNative]::ShowWindow($script:Window,9) | Out-Null
       Check $true "$Mode resize cleans up the styled service menu"
+      if ($Mode -eq 'unified') {
+        Invoke-Control 'Beta fixture'
+        Wait-For { $null -ne (Find-Control 'BETA LIFECYCLE FIXTURE') } 'loaded beta service for lifecycle explanation'
+        Open-Service-Menu
+        $ServiceSettings=(Visible-Service-Item 'Settings').Current.BoundingRectangle
+        [ChromeNative]::ClickPoint($script:Window,[int]($ServiceSettings.Left+$ServiceSettings.Width/2),[int]($ServiceSettings.Top+$ServiceSettings.Height/2),$false)
+        Invoke-Control 'Review notification settings'
+        Wait-For {
+          $Focused=[Windows.Automation.AutomationElement]::FocusedElement
+          $Focused.Current.Name -eq 'Notifications' -and $Focused.Current.ControlType -eq [Windows.Automation.ControlType]::CheckBox
+        } 'lifecycle explanation focuses the notifications setting'
+        Check $true 'a loaded service explains its notification requirement and links to the real setting'
+      }
       Stop-Tauridium
     }
   } catch {

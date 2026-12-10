@@ -1786,7 +1786,7 @@
     }
   }
 
-  async function reloadServiceFromUi(service: Service) {
+  async function reloadServiceFromUi(service: Service, keepServiceSettings = false) {
     if (service.isEnabled === false) return;
     if (appSettings.reloadToasts) pendingReloadToasts.set(service.id, `${serviceLabel(service)} reloaded.`);
     else pendingReloadToasts.delete(service.id);
@@ -1795,7 +1795,7 @@
       await closeService(service.id);
       const { [service.id]: _, ...rest } = statusMap;
       statusMap = rest;
-      if (activeId === service.id) selectService(service);
+      if (activeId === service.id && !(keepServiceSettings && view === "svcSettings")) selectService(service);
       else {
         await reloadInactiveService(service);
         if (activeId !== service.id) scheduleHibernation(service.id);
@@ -2222,6 +2222,21 @@
     void hideServices().catch(() => {
       if (view === "downloads") error = "Unable to show recent downloads.";
     });
+  }
+
+  async function reloadServiceForLifecycle(serviceId: string) {
+    const service = servicesById.get(serviceId);
+    if (service) await reloadServiceFromUi(service, true);
+  }
+
+  async function reviewPerformanceSettings() {
+    await serviceEditor.closeServiceSettings("advanced");
+    if (view === "appSettings" && settingsTab === "advanced") {
+      await tick();
+      const slider = document.querySelector<HTMLElement>("#settings-option-performanceMode input");
+      slider?.scrollIntoView({ block: "center" });
+      slider?.focus({ preventScroll: true });
+    }
   }
 
   function openAppSettings() {
@@ -3020,6 +3035,9 @@
         {saveServiceSuspension}
         {serviceSuspensionBusy}
         lifecycleStatus={ownValue(lifecycleStatus, serviceEditor.settingsSvc.id)}
+        serviceLoadStatus={ownValue(statusMap, serviceEditor.settingsSvc.id)}
+        {reloadServiceForLifecycle}
+        {reviewPerformanceSettings}
         {saveTrackingException}
         {serviceDownloadOverride}
         {serviceIconInverted}

@@ -690,7 +690,7 @@ def main() -> int:
   for marker in (
     'const preferred = services.filter((service) => service.useFavicon === true);',
     'await copyServiceIconCache(service.id, newId);',
-    'async function closeServiceSettings()',
+    'async function closeServiceSettings(',
     'confirmAsk("Discard unsaved service changes?")',
     'async function persistService(reload = false): Promise<boolean>',
     'if (!saved) return;',

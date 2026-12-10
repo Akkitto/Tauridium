@@ -33,6 +33,7 @@ To my knowledge, this is, as of now, the only fully open source, fully free of c
 * Workspaces with configurable service organisation, ordering and icons
 * Bundled recipes, custom recipes and arbitrary HTTP(S) websites
 * Per-service behaviour including page zoom, notifications, badges, hibernation, appearance, proxy, user agent and link handling
+* On Windows, **Service settings → Background lifecycle** explains why a loaded service stays awake, shows the last observed background decision for the current page and links to the relevant controls.
 * Configurable themes, sidebar, keybindings and service interaction
 * [Settings search](docs/SETTINGS-SEARCH.md) with keyboard navigation and direct links to controls
 * Shared sandboxes for deliberately sharing login/session state between compatible services

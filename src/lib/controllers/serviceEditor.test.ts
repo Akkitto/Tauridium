@@ -62,6 +62,23 @@ describe("Service editor persistence boundaries", () => {
     expect(editor.settingsSvc).toBe(null);
   });
 
+  it("opens Advanced from the lifecycle explanation only after the user approves discarding the draft", async () => {
+    const owner = host(), editor = createServiceEditorController(owner);
+    editor.openServiceSettings(owner.services[0]);
+    editor.saveText("name", "Changed");
+    vi.mocked(owner.confirmAsk).mockResolvedValueOnce(false);
+    await editor.closeServiceSettings("advanced");
+    expect(owner.view).toBe("svcSettings");
+    expect(editor.settingsSvc?.name).toBe("Changed");
+
+    vi.mocked(owner.confirmAsk).mockResolvedValueOnce(true);
+    await editor.closeServiceSettings("advanced");
+    expect(owner.view).toBe("appSettings");
+    expect(owner.settingsTab).toBe("advanced");
+    expect(editor.settingsSvc).toBeNull();
+    expect(owner.backToService).not.toHaveBeenCalled();
+  });
+
   it("loads a saved icon when enabling the website preference in Performance mode", async () => {
     const owner = host();
     owner.appSettings.performanceMode = "performance";
