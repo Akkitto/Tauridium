@@ -7,9 +7,19 @@ export interface RecentDownload {
   id: number;
   filename: string;
   canShowInFolder: boolean;
+  earlierSession: boolean;
 }
 
-export const getRecentDownloads = () => invoke<RecentDownload[]>("get_recent_downloads");
+export interface RecentDownloadsSnapshot {
+  items: RecentDownload[];
+  keepBetweenSessions: boolean;
+  retentionAvailable: boolean;
+  storageProblem: boolean;
+}
+
+export const getRecentDownloads = () => invoke<RecentDownloadsSnapshot>("get_recent_downloads");
+export const setRecentDownloadRetention = (keepBetweenSessions: boolean) =>
+  invoke<RecentDownloadsSnapshot>("set_recent_download_retention", { keepBetweenSessions });
 export const clearRecentDownloads = () => invoke<void>("clear_recent_downloads");
 export const revealRecentDownload = (id: number) => invoke<DownloadRevealOutcome>("reveal_recent_download", { id });
 

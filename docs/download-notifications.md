@@ -116,7 +116,13 @@ and [OpenDirectory portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc
 
 Open **Downloads** in the sidebar to find completed downloads after their
 notifications disappear, even when download toasts are disabled. The list
-shows the most recent 30 filenames and offers **Show in folder** when the
-native download engine reports a saved location. Full paths stay in memory
-inside the native application. Clearing the list removes its entries without
-touching the files. Signing out or exiting Tauridium clears the list.
+shows up to 30 completed downloads and offers **Show in folder** when a saved
+location is available. The list is session-only by default.
+
+Turn on **Keep recent downloads between sessions** in the Downloads panel to
+save the list privately on this device for the current Tauridium profile. Older
+downloads appear in a collapsed **Earlier sessions** group. The same 30-item
+limit applies across both groups. Saved locations stay inside the native app
+and history is excluded from Tauridium backups. Turning retention off removes
+the saved history and keeps the current session’s entries. **Clear list**
+clears both groups and leaves the downloaded files in place.

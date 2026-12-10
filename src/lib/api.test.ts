@@ -329,6 +329,26 @@ describe("isolated title-bar commands", () => {
   });
 });
 
+describe("Recent downloads retention", () => {
+  beforeEach(() => mocks.invoke.mockReset());
+
+  it("uses a boolean preference and returns a snapshot with session groups", async () => {
+    const { getRecentDownloads, setRecentDownloadRetention } = await import("./api");
+    const result = {
+      items: [{ id: 1, filename: "fixture.txt", canShowInFolder: true, earlierSession: true }],
+      keepBetweenSessions: true,
+      retentionAvailable: true,
+      storageProblem: false,
+    };
+    mocks.invoke.mockResolvedValue(result);
+
+    await expect(setRecentDownloadRetention(true)).resolves.toEqual(result);
+    expect(mocks.invoke).toHaveBeenLastCalledWith("set_recent_download_retention", { keepBetweenSessions: true });
+    await expect(getRecentDownloads()).resolves.toEqual(result);
+    expect(mocks.invoke).toHaveBeenLastCalledWith("get_recent_downloads");
+  });
+});
+
 describe("Support information IPC boundary", () => {
   beforeEach(() => mocks.invoke.mockReset());
 

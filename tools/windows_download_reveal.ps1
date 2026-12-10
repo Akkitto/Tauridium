@@ -25,6 +25,17 @@ function Open-Recent-Downloads {
   Wait-For { $null -ne (Find-Control 'Close recent downloads' ([Windows.Automation.ControlType]::Button)) } 'recent downloads panel'
 }
 
+function Set-Download-Retention([bool]$Enabled) {
+  $Name='Keep recent downloads between sessions'
+  $Type=[Windows.Automation.ControlType]::CheckBox
+  $Pattern=[Windows.Automation.TogglePattern]::Pattern
+  $Expected=if ($Enabled) { [Windows.Automation.ToggleState]::On } else { [Windows.Automation.ToggleState]::Off }
+  Wait-For { $null -ne (Find-Control $Name $Type) } 'download retention checkbox'
+  $State=(Find-Control $Name $Type).GetCurrentPattern($Pattern)
+  if ($State.Current.ToggleState -ne $Expected) { $State.Toggle() }
+  Wait-For { (Find-Control $Name $Type).GetCurrentPattern($Pattern).Current.ToggleState -eq $Expected } 'saved download retention choice'
+}
+
 # Called only by the fresh-host Windows GUI gate; uses synthetic files only.
 function Test-Download-Reveal {
   $Fixture=Join-Path $Output 'synthetic-download'
@@ -168,6 +179,26 @@ function Test-Download-Reveal {
     Open-Recent-Downloads
     Wait-For { $null -ne (Find-Control $HistoryButton ([Windows.Automation.ControlType]::Button)) } 'recent download is listed with completion toasts disabled'
     Check ($null -eq (Find-Control 'Dismiss download notification')) 'recent downloads do not enable completion toasts'
+    $HistoryFile=Join-Path $ProfileRoot 'recent-downloads-local.json'
+    Check (-not (Test-Path -LiteralPath $HistoryFile)) 'default download history is session-only'
+    Set-Download-Retention $true
+    Wait-For { Test-Path -LiteralPath $HistoryFile -PathType Leaf } 'private history after opting in'
+    Stop-Tauridium
+
+    Start-Tauridium
+    Open-Recent-Downloads
+    Wait-For { $null -ne (Find-Control 'Earlier sessions (1)') } 'earlier download group after restart'
+    $EarlierButton=Find-Control $HistoryButton ([Windows.Automation.ControlType]::Button)
+    Check ($null -eq $EarlierButton -or $EarlierButton.Current.IsOffscreen) 'older downloads are collapsed on opening the list'
+    Invoke-Control 'Earlier sessions (1)'
+    Wait-For {
+      $EarlierButton=Find-Control $HistoryButton ([Windows.Automation.ControlType]::Button)
+      $EarlierButton -and -not $EarlierButton.Current.IsOffscreen
+    } 'restored folder action for the earlier download'
+    Set-Download-Retention $false
+    Wait-For { $null -ne (Find-Control 'No recent downloads.') } 'earlier download erased after opting out'
+    Check (-not (Test-Path -LiteralPath $HistoryFile)) 'opting out removes the saved history'
+    Check ([IO.File]::ReadAllText($Expected) -ceq $Payload) 'opting out preserves files'
     Stop-Tauridium
   } finally {
     try {
