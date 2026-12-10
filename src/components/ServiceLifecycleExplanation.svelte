@@ -90,7 +90,7 @@
   p { color: var(--muted); font-size: 12px; line-height: 1.4; margin: 3px 0 0; }
   .previous { border-top: 1px solid var(--border); padding-top: 7px; }
   .actions { display: flex; flex-wrap: wrap; gap: 6px 12px; }
-  button { background: transparent; padding: 3px 0; border: 0; color: var(--link); font: inherit; font-size: 12px; cursor: pointer; text-align: left; text-decoration: underline; }
+  button { background: transparent; padding: 3px 0; border: 0; color: var(--link); font-family: inherit; font-size: 12px; cursor: pointer; text-align: left; text-decoration: underline; }
   button:hover { color: var(--text); }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
   button:disabled { color: var(--muted); cursor: default; }

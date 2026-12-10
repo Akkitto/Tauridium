@@ -9,6 +9,27 @@ pub(crate) const MAX_IDLE_SECONDS: u32 = 3600;
 #[cfg(windows)]
 pub(crate) mod windows;
 
+#[cfg(windows)]
+use windows::diagnostics::Explanation;
+#[cfg(not(windows))]
+type Explanation = ();
+
+#[tauri::command]
+pub(crate) async fn get_service_lifecycle(
+    app: tauri::AppHandle,
+    service_id: String,
+) -> Result<Explanation, String> {
+    #[cfg(windows)]
+    {
+        windows::diagnostics::read(app, service_id).await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, service_id);
+        Err("Background lifecycle details require Windows and WebView2".into())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Preference {

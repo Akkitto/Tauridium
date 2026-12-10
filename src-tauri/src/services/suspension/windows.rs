@@ -32,7 +32,7 @@ use windows::{
     },
 };
 
-pub(crate) mod diagnostics;
+pub(super) mod diagnostics;
 
 // A sticky flag for user input, including composed events from closed shadow
 // trees. Keep DOM values and interaction details in the renderer.

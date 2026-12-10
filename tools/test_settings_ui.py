@@ -125,11 +125,11 @@ class SettingsUiReleaseTests(unittest.TestCase):
 
   def test_service_settings_close_returns_to_services_when_opened_from_settings(self) -> None:
     self.assertIn('openServiceSettings(service, true)', self.app)
-    body = self.app.split('function closeServiceSettings()', 1)[1].split('async function persistService', 1)[0]
-    self.assertIn('if (serviceSettingsReturnToSettings)', body)
-    self.assertIn('settingsTab = "services"', body)
+    body = self.app.split('function closeServiceSettings(', 1)[1].split('async function persistService', 1)[0]
+    self.assertIn('if (destination || serviceSettingsReturnToSettings)', body)
+    self.assertIn('settingsTab = destination ?? "services"', body)
     self.assertIn('view = "appSettings"', body)
-    self.assertIn('onclick={serviceEditor.closeServiceSettings}>✕ close</button>', self.app)
+    self.assertIn('onclick={() => void serviceEditor.closeServiceSettings()}>✕ close</button>', self.app)
 
   def test_deprecated_local_only_wording_is_absent(self) -> None:
     lowered = self.app.lower()

@@ -150,8 +150,7 @@ fn snapshot(state: &AppState, id: &str) -> Explanation {
     }
 }
 
-#[tauri::command]
-pub(crate) async fn get_service_lifecycle(
+pub(in crate::services::suspension) async fn read(
     app: AppHandle,
     service_id: String,
 ) -> Result<Explanation, String> {
