@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 
 import {
+  getServiceLifecycle,
   preloadService,
   showService,
   startLocalSession,
@@ -80,6 +81,13 @@ describe("service view commands", () => {
     });
   });
 
+
+  it("requests lifecycle details using only the service ID", async () => {
+    const explanation = { current: "visible", lastBackground: "waitingForInactivity" };
+    mocks.invoke.mockResolvedValue(explanation);
+    await expect(getServiceLifecycle(service.id)).resolves.toEqual(explanation);
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith("get_service_lifecycle", { serviceId: service.id });
+  });
 
   it("forwards the per-service external-link preference", async () => {
     await showService({ ...service, trapLinkClicks: true });

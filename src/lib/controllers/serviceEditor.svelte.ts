@@ -192,19 +192,19 @@ export function createServiceEditorController(host: ServiceEditorHost) {
     hideServices();
   }
 
-  async function closeServiceSettings() {
+  async function closeServiceSettings(destination?: "advanced") {
     if (svcDirty || serviceTemplateDirty) {
       const discard = await host.confirmAsk("Discard unsaved service changes?");
       if (!discard) return;
     }
     host.error = null;
-    if (serviceSettingsReturnToSettings) {
+    if (destination || serviceSettingsReturnToSettings) {
       serviceSettingsReturnToSettings = false;
       settingsSvc = null;
       serviceTemplateDirty = false;
       svcDirty = false;
       svcReload = false;
-      host.settingsTab = "services";
+      host.settingsTab = destination ?? "services";
       host.view = "appSettings";
       hideServices().catch(() => {});
       return;

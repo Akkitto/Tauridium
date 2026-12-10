@@ -2,6 +2,7 @@
 
   import type { Service } from "../lib/api";
   interface Props {
+    id?: string;
     label: string;
     description: string;
     settingKey: keyof Service;
@@ -9,6 +10,7 @@
     onsave: (key: keyof Service, value: boolean) => void;
   }
   let {
+    id,
     label,
     description,
     settingKey,
@@ -20,6 +22,7 @@
 <div class="setrow">
     <label class="row-toggle">
       <input
+        {id}
         type="checkbox"
         {checked}
         onchange={(e) => onsave(settingKey, e.currentTarget.checked)}

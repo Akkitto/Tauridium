@@ -1,4 +1,5 @@
 import type { PreloadOutcome } from "./controllers/servicePreload";
+import type { ServiceLifecycleExplanation } from "./serviceLifecycle";
 import { invoke } from "@tauri-apps/api/core";
 import type { DownloadRevealOutcome } from "./downloadReveal";
 
@@ -163,6 +164,10 @@ export function preloadService(s: Service): Promise<PreloadOutcome> {
 
 export function reloadInactiveService(s: Service): Promise<PreloadOutcome> {
   return invoke("preload_service", { request: serviceViewRequest(s, null), explicitReload: true });
+}
+
+export function getServiceLifecycle(serviceId: string): Promise<ServiceLifecycleExplanation> {
+  return invoke("get_service_lifecycle", { serviceId });
 }
 
 export function setServiceSuspension(service: Service, idleSeconds: number | null): Promise<AppSettings> {

@@ -7,6 +7,8 @@
   import { downloadDirectoryLabel } from "../lib/settingsMaps";
   import { ownValue } from "../lib/settingsMaps";
   import { serviceLabel } from "../lib/ui";
+  import type { LifecycleAction } from "../lib/serviceLifecycle";
+  import ServiceLifecycleExplanation from "./ServiceLifecycleExplanation.svelte";
   import ServiceToggle from "./ServiceToggle.svelte";
 
   interface Props {
@@ -30,6 +32,9 @@
     saveServiceDownloadOverride: (serviceId: string, preference: DownloadPreferenceOverride | null) => Promise<void>;
     saveServiceSuspension: (service: Service, idleSeconds: number | null) => Promise<void>;
     serviceSuspensionBusy: boolean;
+    serviceLoadStatus?: string;
+    reloadServiceForLifecycle: (serviceId: string) => Promise<void>;
+    reviewPerformanceSettings: () => Promise<void>;
     lifecycleStatus?: "waiting" | "running" | "protected" | "suspended" | "hibernated";
     saveServiceIconInversion: (serviceId: string, inverted: boolean) => Promise<void>;
     saveTrackingException: (serviceId: string, enabled: boolean) => Promise<void>;
@@ -66,6 +71,9 @@
     saveServiceSuspension,
     serviceSuspensionBusy,
     lifecycleStatus,
+    serviceLoadStatus,
+    reloadServiceForLifecycle,
+    reviewPerformanceSettings,
     saveTrackingException,
     serviceDownloadOverride,
     serviceIconInverted,
@@ -84,15 +92,29 @@
     Boolean(serviceSandboxId(settingsServiceId)) || settingsSvc.isNotificationEnabled !== false || settingsSvc.isBadgeEnabled !== false ||
     settingsSvc.isMediaBadgeEnabled === true || settingsSvc.isWakeUpEnabled === true,
   );
-  const lifecycleEnabled = $derived(appSettings.performanceMode === "performance" || appSettings.adaptiveWebviewLifecycle);
-  const lifecycleDescription = $derived(lifecycleStatus === "hibernated" ? "Hibernated. This page will reopen when selected."
-    : !suspension ? "Always running. Pausing is off for this service."
-    : !lifecycleEnabled ? "Always running. Enable pausing in Advanced settings to use this preference."
-    : suspensionNeedsContinuousWork ? "Always running. This service requires its current background settings."
-    : lifecycleStatus === "suspended" ? "Suspended. Opening this service resumes the same page."
-    : lifecycleStatus === "protected" ? "Protected. The current page could not be verified safe to pause."
-    : lifecycleStatus === "running" ? "Running. Tauridium is checking whether this service can pause."
-    : "Reload this service to start the safety checks.");
+  const lifecycleRevision = $derived(JSON.stringify([
+    lifecycleStatus, serviceLoadStatus, suspension?.idleSeconds,
+    appSettings.performanceMode, appSettings.adaptiveWebviewLifecycle,
+    serviceSandboxId(settingsServiceId), serviceEditor.svcDirty,
+  ]));
+
+  function reviewLifecycleSetting(action: Exclude<LifecycleAction, "reload">) {
+    if (action === "performance") {
+      void reviewPerformanceSettings();
+      return;
+    }
+    const ids = {
+      session: "service-lifecycle-session",
+      notifications: "service-lifecycle-notifications",
+      unreadBadge: "service-lifecycle-badge",
+      backgroundFeatures: settingsSvc.isMediaBadgeEnabled === true ? "service-lifecycle-media" : "service-lifecycle-wake",
+      pausing: "service-lifecycle-pausing",
+      inactivity: "service-lifecycle-idle",
+    };
+    const target = document.getElementById(ids[action]);
+    target?.scrollIntoView({ block: "center" });
+    target?.focus({ preventScroll: true });
+  }
 </script>
 
 <div class="panel">
@@ -102,7 +124,7 @@
               <button class="primary sm" disabled={!serviceEditor.svcDirty && !serviceEditor.serviceTemplateDirty} onclick={serviceEditor.saveServiceSettings}>
                 {serviceEditor.svcDirty || serviceEditor.serviceTemplateDirty ? "Save changes" : "Saved"}
               </button>
-              <button class="link" onclick={serviceEditor.closeServiceSettings}>✕ close</button>
+              <button class="link" onclick={() => void serviceEditor.closeServiceSettings()}>✕ close</button>
             </span>
           </div>
           <code class="recipe">recipe: {settingsSvc.recipeId}</code>
@@ -143,6 +165,7 @@
             </div>
           {/if}
           <ServiceToggle
+            id="service-lifecycle-notifications"
             label={"Notifications"}
             description={"Show system notifications for new messages in this service."}
             settingKey={"isNotificationEnabled"}
@@ -157,6 +180,7 @@
             onsave={serviceEditor.saveSetting}
           />
           <ServiceToggle
+            id="service-lifecycle-badge"
             label={"Unread badge"}
             description={`Count this service's unread messages in the ${dockWord} badge.`}
             settingKey={"isBadgeEnabled"}
@@ -178,6 +202,7 @@
             onsave={serviceEditor.saveSetting}
           />
           <ServiceToggle
+            id="service-lifecycle-media"
             label={"Media badge"}
             description={"Count calls / media activity in the badge."}
             settingKey={"isMediaBadgeEnabled"}
@@ -201,6 +226,7 @@
             onsave={serviceEditor.saveSetting}
           />
           <ServiceToggle
+            id="service-lifecycle-wake"
             label={"Allow wake up"}
             description={"Wake this service from hibernation on new activity."}
             settingKey={"isWakeUpEnabled"}
@@ -210,10 +236,9 @@
 
           {#if osKind === "win"}
             <div class="set-title">Background lifecycle</div>
-            <p class="desc" role="status">{lifecycleDescription}</p>
             <div class="setrow">
               <label class="row-toggle">
-                <input type="checkbox" checked={Boolean(suspension)}
+                <input id="service-lifecycle-pausing" type="checkbox" checked={Boolean(suspension)}
                   disabled={serviceSuspensionBusy || (!suspension && suspensionNeedsContinuousWork)}
                   onchange={(event) => {
                     const enabled = event.currentTarget.checked;
@@ -231,7 +256,7 @@
               <div class="setrow">
                 <label class="block">
                   Inactivity before suspension (seconds)
-                  <input type="number" min="30" max="3600" step="1" value={suspension.idleSeconds}
+                  <input id="service-lifecycle-idle" type="number" min="30" max="3600" step="1" value={suspension.idleSeconds}
                     disabled={serviceSuspensionBusy || suspensionNeedsContinuousWork}
                     onchange={(event) => {
                       const seconds = event.currentTarget.valueAsNumber;
@@ -246,6 +271,15 @@
                 </label>
               </div>
             {/if}
+            {#key settingsServiceId}
+              <ServiceLifecycleExplanation
+                serviceId={settingsServiceId}
+                revision={lifecycleRevision}
+                reloadDisabled={settingsSvc.isEnabled === false || serviceEditor.svcDirty || serviceEditor.serviceTemplateDirty}
+                reloadService={() => reloadServiceForLifecycle(settingsServiceId)}
+                reviewSetting={reviewLifecycleSetting}
+              />
+            {/key}
           {/if}
 
           <div class="set-title">Page zoom</div>
@@ -380,6 +414,7 @@
               <span class="status-badge">{serviceEditor.currentServiceSandboxName}</span>
             </div>
             <input
+              id="service-lifecycle-session"
               class="service-workspace-search service-sandbox-search"
               type="search"
               bind:value={serviceEditor.serviceSandboxQuery}

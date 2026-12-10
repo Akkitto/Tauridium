@@ -74,6 +74,7 @@ mod tests {
                 "get_app_metadata",
                 "request_unread_snapshot",
                 "set_service_suspension",
+                "get_service_lifecycle",
                 "get_support_information",
                 "copy_support_information",
                 "clear_service_cache",
@@ -87,6 +88,10 @@ mod tests {
             }
         }
         assert!(command_allowed("main", "get_app_metadata"));
+        assert!(command_allowed("main", "get_service_lifecycle"));
+        for label in ["service-menu", "window-titlebar", "download-toast"] {
+            assert!(!command_allowed(label, "get_service_lifecycle"));
+        }
         assert!(!command_allowed("main", "get_download_toast"));
         assert!(command_allowed("download-toast", "get_download_toast"));
         assert!(!command_allowed("download-toast", "clear_service_cache"));

@@ -2,7 +2,8 @@
 
 use super::super::badges::BadgeView;
 use super::Preference;
-use crate::{app_settings::performance::PerformanceMode, AppState, ServiceFlags};
+use crate::{app_settings::performance::PerformanceMode, AppState};
+use diagnostics::Reason;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeSet, HashMap, HashSet},
@@ -30,6 +31,8 @@ use windows::{
         UI::WindowsAndMessaging::{KillTimer, SetTimer},
     },
 };
+
+pub(crate) mod diagnostics;
 
 // A sticky flag for user input, including composed events from closed shadow
 // trees. Keep DOM values and interaction details in the renderer.
@@ -86,6 +89,9 @@ struct Monitor {
     plan: Cell<Option<Plan>>,
     proof: Cell<DocumentProof>,
     status: Cell<&'static str>,
+    blocked_by: Cell<Option<Reason>>,
+    background_decision: Cell<Option<Reason>>,
+    last_background: Cell<Option<Reason>>,
     hidden: Cell<bool>,
     phase: Cell<Phase>,
     retired: Cell<bool>,
@@ -165,18 +171,14 @@ fn is_suspended(view: &ICoreWebView2_3) -> windows::core::Result<bool> {
     Ok(suspended.as_bool())
 }
 
-fn continuous(flags: ServiceFlags) -> bool {
-    flags.notif || flags.badge || flags.background_required
-}
-
-fn eligible_preference(state: &AppState, id: &str) -> Option<(Preference, Plan)> {
+fn eligible_preference(state: &AppState, id: &str) -> Result<(Preference, Plan), Reason> {
     let settings = state.settings.lock().unwrap();
-    if !PerformanceMode::adaptive_webview_lifecycle(&settings)
-        || super::super::storage::sandbox_for_service(&settings, id).is_some()
-    {
-        return None;
+    if !PerformanceMode::adaptive_webview_lifecycle(&settings) {
+        return Err(Reason::AdaptiveLifecycleOff);
     }
-    let preference = Preference::for_service(&settings, id)?;
+    if super::super::storage::sandbox_for_service(&settings, id).is_some() {
+        return Err(Reason::SharedSession);
+    }
     let flags = state
         .flags
         .lock()
@@ -184,9 +186,10 @@ fn eligible_preference(state: &AppState, id: &str) -> Option<(Preference, Plan)>
         .get(id)
         .copied()
         .unwrap_or_default();
-    if continuous(flags) {
-        return None;
+    if let Some(reason) = diagnostics::background_requirement(flags) {
+        return Err(reason);
     }
+    let preference = Preference::for_service(&settings, id).ok_or(Reason::PausingOff)?;
     let unload_after = settings
         .get("hibernationTimer")
         .and_then(serde_json::Value::as_u64)
@@ -201,11 +204,11 @@ fn eligible_preference(state: &AppState, id: &str) -> Option<(Preference, Plan)>
             .unwrap_or(0)
             .min(128) as usize,
     };
-    Some((preference, plan))
+    Ok((preference, plan))
 }
 
 pub(in crate::services) fn hide_inactive(state: &AppState, id: &str) -> bool {
-    state.badges.lifecycle_managed(id) && eligible_preference(state, id).is_some()
+    state.badges.lifecycle_managed(id) && eligible_preference(state, id).is_ok()
 }
 
 pub(in crate::services) fn preference_for(
@@ -214,7 +217,7 @@ pub(in crate::services) fn preference_for(
     recipe: &str,
     url: &Url,
 ) -> Option<Preference> {
-    let (preference, _) = eligible_preference(state, id)?;
+    let (preference, _) = eligible_preference(state, id).ok()?;
     (preference.recipe_id == recipe && preference.origin == url.origin().ascii_serialization())
         .then_some(preference)
 }
@@ -285,6 +288,9 @@ fn attach(
         plan: Cell::new(None),
         proof: Cell::new(DocumentProof::Unchecked),
         status: Cell::new("waiting"),
+        blocked_by: Cell::new(None),
+        background_decision: Cell::new(None),
+        last_background: Cell::new(None),
         hidden: Cell::new(false),
         phase: Cell::new(Phase::Running),
         retired: Cell::new(false),
@@ -307,7 +313,7 @@ fn attach(
 }
 
 fn current_plan(state: &AppState, id: &str, scope: &Preference) -> Option<Plan> {
-    let (current, plan) = eligible_preference(state, id)?;
+    let (current, plan) = eligible_preference(state, id).ok()?;
     (current.origin == scope.origin && current.recipe_id == scope.recipe_id).then_some(plan)
 }
 
@@ -347,6 +353,7 @@ pub(in crate::services) fn activate(view: &Webview) {
     let _ = view.app_handle().run_on_main_thread(move || {
         let view = DRIVER.with_borrow(|driver| driver.views.get(&label).cloned());
         if let Some(view) = view {
+            view.finish_background_period();
             view.wake();
             view.activity.borrow_mut().last_active = Instant::now();
         }
@@ -404,7 +411,7 @@ pub(in crate::services) fn skip_badge_poll(label: &str) -> bool {
             }
             Ok(true) => true,
             Err(_) => {
-                view.block();
+                view.block(Reason::SafetyUnknown);
                 false
             }
         },
@@ -541,6 +548,7 @@ impl Monitor {
             }
         }
         if phase == Phase::Suspended {
+            self.remember_background();
             self.set_status("suspended");
         }
         if (previous == Phase::Suspended) != (phase == Phase::Suspended) {
@@ -638,7 +646,7 @@ impl Monitor {
             return;
         }
         if matches!(self.phase.get(), Phase::Attempt { .. }) {
-            self.block();
+            self.block(Reason::SuspendUnavailable);
             self.set_phase(Phase::Running);
             return;
         }
@@ -647,13 +655,15 @@ impl Monitor {
         if self.hidden.replace(hidden) != hidden {
             self.activity.borrow_mut().last_active = Instant::now();
             if !hidden {
+                self.finish_background_period();
                 self.proof.set(DocumentProof::Unchecked);
             }
         }
         if self.plan.get().is_none() {
-            self.block();
+            self.block(Reason::ReloadRequired);
             return;
         }
+        self.remember_background();
         let Some(idle) = self
             .plan
             .get()
@@ -678,10 +688,11 @@ impl Monitor {
         }
         if self.badge.is_evaluating() {
             self.waiting_for_badge.set(true);
+            self.remember_background();
             return;
         }
-        if !self.safe_now() {
-            self.block();
+        if let Some(reason) = self.unsafe_reason() {
+            self.block(reason);
             return;
         }
         match self.proof.get() {
@@ -690,7 +701,7 @@ impl Monitor {
                 return;
             }
             DocumentProof::Pending | DocumentProof::Rejected => {
-                self.block();
+                self.block(Reason::SafetyUnknown);
                 return;
             }
             DocumentProof::SuspendOnly | DocumentProof::Reopen => {}
@@ -718,7 +729,7 @@ impl Monitor {
                     view.wake();
                     view.set_phase(Phase::Running);
                     if failed {
-                        view.block();
+                        view.block(Reason::SuspendUnavailable);
                     }
                 }
                 view.cancel_deadline();
@@ -729,7 +740,7 @@ impl Monitor {
             Ok(())
         }));
         if unsafe { self.sleep.TrySuspend(&handler) }.is_err() {
-            self.block();
+            self.block(Reason::SuspendUnavailable);
             self.set_phase(Phase::Running);
             self.cancel_deadline();
         }
@@ -784,7 +795,7 @@ impl Monitor {
             Ok(())
         }));
         if unsafe { self.core.ExecuteScript(&probe, &handler) }.is_err() {
-            self.block();
+            self.block(Reason::SafetyUnknown);
             self.cancel_deadline();
         }
     }
@@ -809,15 +820,25 @@ impl Monitor {
     }
 
     fn safe_now(&self) -> bool {
-        let mut playing = BOOL::default();
-        if !controller_hidden(&self.controller).unwrap_or(false)
-            || unsafe { self.audio.IsDocumentPlayingAudio(&mut playing) }.is_err()
-            || playing.as_bool()
-        {
-            return false;
+        self.unsafe_reason().is_none()
+    }
+
+    fn unsafe_reason(&self) -> Option<Reason> {
+        if !matches!(controller_hidden(&self.controller), Ok(true)) {
+            return Some(Reason::SafetyUnknown);
         }
-        self.source()
-            .is_some_and(|url| url.origin().ascii_serialization() == self.origin)
+        let mut playing = BOOL::default();
+        if unsafe { self.audio.IsDocumentPlayingAudio(&mut playing) }.is_err() {
+            return Some(Reason::SafetyUnknown);
+        }
+        if playing.as_bool() {
+            return Some(Reason::MediaActivity);
+        }
+        match self.source() {
+            Some(url) if url.origin().ascii_serialization() == self.origin => None,
+            Some(_) => Some(Reason::PageChanged),
+            None => Some(Reason::SafetyUnknown),
+        }
     }
 
     fn wake(&self) {
@@ -838,6 +859,9 @@ impl Monitor {
                 }
                 Err(error) => {
                     self.activity.borrow_mut().uncertain = true;
+                    if self.blocked_by.get().is_none() {
+                        self.blocked_by.set(Some(Reason::SuspendUnavailable));
+                    }
                     if phase == Phase::Suspended {
                         self.set_phase(Phase::Running);
                     }
@@ -847,8 +871,14 @@ impl Monitor {
         }
     }
 
-    fn block(&self) {
+    fn block(&self, reason: Reason) {
         self.activity.borrow_mut().uncertain = true;
+        // The first veto is what stopped monitoring. Later events can no
+        // longer establish that the earlier reason cleared.
+        if self.blocked_by.get().is_none() {
+            self.blocked_by.set(Some(reason));
+        }
+        self.remember_background();
         self.set_status("protected");
         self.wake();
         self.stop_observing();
@@ -902,11 +932,14 @@ impl Monitor {
                             return Ok(());
                         }
                         view.activity.borrow_mut().started = true;
-                        if !valid
-                            || !Url::parse(&source)
-                                .is_ok_and(|url| url.origin().ascii_serialization() == view.origin)
-                        {
-                            view.block();
+                        if !valid {
+                            view.block(Reason::SafetyUnknown);
+                        } else {
+                            match Url::parse(&source) {
+                                Ok(url) if url.origin().ascii_serialization() == view.origin => {}
+                                Ok(_) => view.block(Reason::PageChanged),
+                                Err(_) => view.block(Reason::SafetyUnknown),
+                            }
                         }
                         let mut activity = view.activity.borrow_mut();
                         activity.loading = valid.then_some(navigation);
@@ -954,13 +987,13 @@ impl Monitor {
         // continuous work. Some sites retain camera grants, frame activity
         // and notification channels beyond the originating document.
         macro_rules! veto {
-            ($interface:expr, $method:ident, $handler:ident) => {{
+            ($interface:expr, $method:ident, $handler:ident, $reason:expr) => {{
                 let weak = Rc::downgrade(self);
                 unsafe {
                     $interface.$method(
                         &$handler::create(Box::new(move |_, _| {
                             if let Some(view) = weak.upgrade() {
-                                view.block();
+                                view.block($reason);
                             }
                             Ok(())
                         })),
@@ -969,23 +1002,41 @@ impl Monitor {
                 }?;
             }};
         }
-        veto!(native, add_FrameCreated, FrameCreatedEventHandler);
-        veto!(native, add_DownloadStarting, DownloadStartingEventHandler);
+        veto!(
+            native,
+            add_FrameCreated,
+            FrameCreatedEventHandler,
+            Reason::SafetyUnknown
+        );
+        veto!(
+            native,
+            add_DownloadStarting,
+            DownloadStartingEventHandler,
+            Reason::DownloadStarted
+        );
         veto!(
             capture,
             add_ScreenCaptureStarting,
-            ScreenCaptureStartingEventHandler
+            ScreenCaptureStartingEventHandler,
+            Reason::MediaActivity
         );
         veto!(
             self.core,
             add_NewWindowRequested,
-            NewWindowRequestedEventHandler
+            NewWindowRequestedEventHandler,
+            Reason::SafetyUnknown
         );
-        veto!(self.core, add_ProcessFailed, ProcessFailedEventHandler);
+        veto!(
+            self.core,
+            add_ProcessFailed,
+            ProcessFailedEventHandler,
+            Reason::SafetyUnknown
+        );
         veto!(
             self.core,
             add_PermissionRequested,
-            PermissionRequestedEventHandler
+            PermissionRequestedEventHandler,
+            Reason::SafetyUnknown
         );
 
         let weak = Rc::downgrade(self);
@@ -994,10 +1045,10 @@ impl Monitor {
                 &IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |_, _| {
                     if let Some(view) = weak.upgrade() {
                         let mut playing = BOOL::default();
-                        if view.audio.IsDocumentPlayingAudio(&mut playing).is_err()
-                            || playing.as_bool()
-                        {
-                            view.block();
+                        if view.audio.IsDocumentPlayingAudio(&mut playing).is_err() {
+                            view.block(Reason::SafetyUnknown);
+                        } else if playing.as_bool() {
+                            view.block(Reason::MediaActivity);
                         }
                     }
                     Ok(())
@@ -1118,12 +1169,12 @@ impl Monitor {
             if observed {
                 self.set_status("running");
             } else {
-                self.block();
+                self.block(Reason::SafetyUnknown);
             }
             let target = windows::core::HSTRING::from(url.as_str());
             if let Err(error) = unsafe { self.core.Navigate(&target) } {
                 eprintln!("Unable to start a service with WebView2 activity observation: {error}");
-                self.block();
+                self.block(Reason::SafetyUnknown);
             }
         }
     }
@@ -1136,28 +1187,29 @@ impl Monitor {
         if self.activity.borrow().uncertain {
             return;
         }
-        if matches!(
-            event,
-            "Network.webSocketCreated"
-                | "Network.webTransportCreated"
-                | "Media.playersCreated"
-                | "Target.attachedToTarget"
-        ) {
-            self.block();
+        if let Some(reason) = match event {
+            "Network.webSocketCreated" | "Network.webTransportCreated" => {
+                Some(Reason::BackgroundNetwork)
+            }
+            "Media.playersCreated" => Some(Reason::MediaActivity),
+            "Target.attachedToTarget" => Some(Reason::BackgroundWorker),
+            _ => None,
+        } {
+            self.block(reason);
             return;
         }
         let mut payload = PWSTR::null();
         if !args.is_some_and(|args| unsafe { args.ParameterObjectAsJson(&mut payload) }.is_ok()) {
-            self.block();
+            self.block(Reason::SafetyUnknown);
             return;
         }
         let payload = webview2_com::take_pwstr(payload);
         if payload.len() > 256 * 1024 {
-            self.block();
+            self.block(Reason::SafetyUnknown);
             return;
         }
         let Ok(data) = serde_json::from_str::<serde_json::Value>(&payload) else {
-            self.block();
+            self.block(Reason::SafetyUnknown);
             return;
         };
         if let Some(key) = match event {
@@ -1165,12 +1217,10 @@ impl Monitor {
             "ServiceWorker.workerVersionUpdated" => Some("versions"),
             _ => None,
         } {
-            if !data
-                .get(key)
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(Vec::is_empty)
-            {
-                self.block();
+            match data.get(key).and_then(serde_json::Value::as_array) {
+                Some(items) if items.is_empty() => {}
+                Some(_) => self.block(Reason::BackgroundWorker),
+                None => self.block(Reason::SafetyUnknown),
             }
             return;
         }
@@ -1192,7 +1242,7 @@ impl Monitor {
             .and_then(serde_json::Value::as_str)
             .filter(|id| !id.is_empty() && id.len() <= 128)
         else {
-            self.block();
+            self.block(Reason::SafetyUnknown);
             return;
         };
         let mut activity = self.activity.borrow_mut();
@@ -1222,8 +1272,13 @@ impl Monitor {
                     )
                 )
             {
+                let reason = if method.is_none() || activity.requests.len() >= 1024 {
+                    Reason::SafetyUnknown
+                } else {
+                    Reason::BackgroundNetwork
+                };
                 drop(activity);
-                self.block();
+                self.block(reason);
                 return;
             }
             activity.requests.insert(request.to_owned());
@@ -1269,6 +1324,7 @@ mod fixture;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ServiceFlags;
     use fixture::{assert_visibility, evaluate, pump_for, TestWindow};
     use std::{
         io::{BufRead, BufReader, Write},
@@ -1434,6 +1490,20 @@ mod tests {
             monitor.schedule(Instant::now());
             pump_for(Duration::from_millis(1000));
             assert_eq!(is_suspended(&monitor.sleep).unwrap(), allowed, "{route}");
+            if allowed {
+                assert_eq!(
+                    monitor.background_decision.get(),
+                    Some(Reason::Suspended),
+                    "{route}"
+                );
+            } else {
+                assert!(monitor.blocked_by.get().is_some(), "{route}");
+                assert_eq!(
+                    monitor.background_decision.get(),
+                    monitor.blocked_by.get(),
+                    "{route}"
+                );
+            }
             if route == "static" {
                 assert!(monitor.proof.get() == DocumentProof::Reopen);
             } else {
@@ -1444,6 +1514,9 @@ mod tests {
                 allowed,
                 "badge evaluation guard for {route}"
             );
+            let previous_decision = monitor.background_decision.get();
+            monitor.finish_background_period();
+            assert_eq!(monitor.last_background.get(), previous_decision);
             // Re-enabling a background requirement revokes eligibility even
             // while the host remains hidden.
             permitted.set(false);
@@ -1451,6 +1524,7 @@ mod tests {
             pump_for(Duration::from_millis(240));
             assert!(!is_suspended(&monitor.sleep).unwrap());
             host.show(SW_SHOWNOACTIVATE);
+            assert_eq!(monitor.last_background.get(), previous_decision);
             assert_eq!(evaluate(&view, marker), 42);
             if route == "draft" {
                 assert_eq!(
@@ -1466,25 +1540,37 @@ mod tests {
 
     #[test]
     fn background_requirements_take_precedence_over_suspension() {
-        assert!(continuous(ServiceFlags::default()));
+        assert_eq!(
+            diagnostics::background_requirement(ServiceFlags::default()),
+            Some(Reason::Notifications)
+        );
         let flags = ServiceFlags {
             notif: false,
             badge: false,
             hibernation: true,
             ..ServiceFlags::default()
         };
-        assert!(!continuous(flags));
-        assert!(continuous(ServiceFlags {
-            badge: true,
-            ..flags
-        }));
-        assert!(continuous(ServiceFlags {
-            notif: true,
-            ..flags
-        }));
-        assert!(continuous(ServiceFlags {
-            background_required: true,
-            ..flags
-        }));
+        assert_eq!(diagnostics::background_requirement(flags), None);
+        assert_eq!(
+            diagnostics::background_requirement(ServiceFlags {
+                badge: true,
+                ..flags
+            }),
+            Some(Reason::UnreadBadge)
+        );
+        assert_eq!(
+            diagnostics::background_requirement(ServiceFlags {
+                notif: true,
+                ..flags
+            }),
+            Some(Reason::Notifications)
+        );
+        assert_eq!(
+            diagnostics::background_requirement(ServiceFlags {
+                background_required: true,
+                ..flags
+            }),
+            Some(Reason::BackgroundFeatures)
+        );
     }
 }
