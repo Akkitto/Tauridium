@@ -61,7 +61,7 @@ data/build-toolchain.json pins the official stable Tauri CLI 2.13.0 and bundler
 `flatpak/prepare-tauri-cli.py` helper verifies both immutable archives, extracts
 only bounded regular files and pins both ZIP dependencies to reviewed 9.9.0.
 It binds the bundler as a local dependency and assigns the distinct CLI identity
-`2.13.0+tauridium.3`. The exact patched lock is separately hash-pinned; it is not
+`2.13.0+tauridium.4`. The exact patched lock is separately hash-pinned; it is not
 represented as upstream's lock. No Cargo registry source is edited. Patch
 preconditions fail closed on drift, and initialization rejects older builders.
 

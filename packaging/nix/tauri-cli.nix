@@ -47,7 +47,7 @@ in
     cargoDeps = rustPlatform.fetchCargoVendor {
       src = source;
       name = "tauri-cli-${policy.tauriCliBuild}";
-      hash = "sha256-REpM7vkZwZd/jdgzpaygrET/Vme1Ax0tiaVRw5CqAa8=";
+      hash = "sha256-KrHTyetOerCXJP8FOJD/tzEduPyQfNPHlNgHlOygvps=";
     };
   }
 )

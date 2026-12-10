@@ -63,7 +63,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   cargoRoot = "src-tauri";
   buildAndTestSubdir = finalAttrs.cargoRoot;
   cargoDepsName = finalAttrs.pname;
-  cargoHash = "sha256-AKXr6ZGY7RCe4MzMABKho5JnsnvawhgI67Bb45X06Ps=";
+  cargoHash = "sha256-VsJaYY4Zoa+718+NbC/cpmnCCKDOCKKf6ktLlSotQZI=";
   npmDeps = fetchNpmDeps {
     inherit (finalAttrs) src;
     hash = "sha256-kugcvD1YvrDdKVyN1xU8eHdab88VijxhsPlOzYxty58=";
