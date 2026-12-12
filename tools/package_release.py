@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from release_policy import is_preview
+
 ROOT = Path(__file__).resolve().parents[1]
 ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 SOURCE_MANIFEST_NAME = ".tauridium-source-manifest.json"
@@ -588,6 +590,10 @@ def validate_build_info(info: object, release_version: str) -> tuple[str, str]:
       "error: runtime version differs from the release source; "
       f"expected {release_version}, found {info.get('version')!r}"
     )
+  if is_preview(release_version) and (
+      info.get("identifier") != "dev.brani.tauridium.preview"
+      or (info.get("distribution") or {}).get("updaterManagedExternally") is not True):
+    raise SystemExit("error: preview runtime must have an isolated identity and no native updater")
   if info.get("buildMode") != "production":
     raise SystemExit(
       "error: runtime was not compiled in Tauri production mode; "

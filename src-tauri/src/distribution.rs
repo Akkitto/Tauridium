@@ -66,6 +66,18 @@ pub const fn mode() -> DistributionMode {
     }
 }
 
+pub const fn is_preview() -> bool {
+    !env!("CARGO_PKG_VERSION_PRE").is_empty()
+}
+
+pub const fn application_id() -> &'static str {
+    if is_preview() {
+        "dev.brani.tauridium.preview"
+    } else {
+        "dev.brani.tauridium"
+    }
+}
+
 pub fn is_flatpak() -> bool {
     mode() == DistributionMode::Flatpak
 }
@@ -74,7 +86,7 @@ pub fn info() -> DistributionInfo {
     let flatpak = is_flatpak();
     DistributionInfo {
         mode: mode(),
-        updater_managed_externally: mode() != DistributionMode::Native,
+        updater_managed_externally: is_preview() || mode() != DistributionMode::Native,
         // Flatpak packaging enables the Linux XDG portal dialog backend. These flags
         // describe distribution policy, not portal availability on native packages.
         portal_file_access: flatpak,
@@ -114,7 +126,7 @@ mod tests {
         let flatpak = info.mode == DistributionMode::Flatpak;
         assert_eq!(
             info.updater_managed_externally,
-            info.mode != DistributionMode::Native
+            is_preview() || info.mode != DistributionMode::Native
         );
         assert_eq!(info.portal_notifications, flatpak);
         assert_eq!(info.portal_autostart, flatpak);

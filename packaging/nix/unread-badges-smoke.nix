@@ -29,7 +29,7 @@ pkgs.writeShellApplication {
     export PYTHONPATH=${pkgs.writeTextDir "nix_smoke.py" (builtins.readFile ../../tools/nix_smoke.py)}
     exec xvfb-run -a -s '-screen 0 1280x800x24' \
       python3 ${../../tools/unread_badges_smoke.py} \
-      --binary ${package}/bin/tauridium \
+      --binary ${pkgs.lib.getExe package} \
       --dbus-config ${privateBus} \
       --fixtures ${../../tools/fixtures/badges} \
       --recipe-revision ${revision} "$@"

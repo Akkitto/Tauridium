@@ -11,7 +11,7 @@ pkgs.writeShellApplication {
   ];
   text = ''
     exec xvfb-run -a -s '-screen 0 1280x800x24' \
-      python3 ${../../tools/nix_smoke.py} ${package}/bin/tauridium \
+      python3 ${../../tools/nix_smoke.py} ${pkgs.lib.getExe package} \
       --dbus-config ${pkgs.dbus}/share/dbus-1/session.conf "$@"
   '';
 }

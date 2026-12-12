@@ -238,6 +238,11 @@ fn migrate_identity_directory(current: &Path) -> Result<bool, String> {
 }
 
 fn migrate_legacy_application_identity(app: &AppHandle) -> Result<bool, String> {
+    // Preview profiles start empty. In particular, never import stable session
+    // pointers or WebView data through the legacy branded-directory migration.
+    if distribution::is_preview() {
+        return Ok(false);
+    }
     let mut roots = Vec::new();
     if let Ok(path) = app.path().app_data_dir() {
         roots.push(path);
@@ -2123,6 +2128,9 @@ struct NativeUpdateInfo {
 #[cfg(all(feature = "native-distribution", not(feature = "flatpak")))]
 #[tauri::command]
 async fn check_native_update(app: AppHandle) -> Result<Option<NativeUpdateInfo>, String> {
+    if distribution::is_preview() {
+        return Ok(None);
+    }
     let updater = app
         .updater()
         .map_err(|error| format!("Unable to initialize updater: {error}"))?;
@@ -2140,6 +2148,9 @@ async fn check_native_update(app: AppHandle) -> Result<Option<NativeUpdateInfo>,
 #[cfg(all(feature = "native-distribution", not(feature = "flatpak")))]
 #[tauri::command]
 async fn install_native_update(app: AppHandle, expected_version: String) -> Result<(), String> {
+    if distribution::is_preview() {
+        return Err("Update Tauridium Preview through Scoop or GitHub Releases".into());
+    }
     let update = app
         .updater()
         .map_err(|error| format!("Unable to initialize updater: {error}"))?
@@ -2486,6 +2497,7 @@ fn write_build_info_if_requested() -> Result<bool, String> {
             .ok_or_else(|| "--build-info-file requires an output path".to_string())?;
         let payload = serde_json::to_vec(&serde_json::json!({
             "name": "Tauridium",
+            "identifier": distribution::application_id(),
             "version": env!("CARGO_PKG_VERSION"),
             "buildMode": TAURIDIUM_BUILD_MODE,
             "target": TAURIDIUM_TARGET,
@@ -2569,7 +2581,11 @@ fn main() {
                 None,
             ));
     #[cfg(all(feature = "native-distribution", not(feature = "flatpak")))]
-    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    let builder = if distribution::is_preview() {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_updater::Builder::new().build())
+    };
     #[cfg(all(
         target_os = "linux",
         feature = "nix",

@@ -12,14 +12,16 @@ import release_assets
 import release_policy as policy
 import scoop
 import release_snapshot
+from updater_signature import verify as verify_signature
 
 
 def finalize(directory: Path) -> None:
   release_version = version()
   policy.validate_directory(directory, policy.public_names(release_version, metadata=False),
                             internal={"release-notes.md"})
-  release_assets.generate_updater_manifest(directory, directory / "latest.json", True)
-  scoop.generate_release_manifest(directory, directory / f"tauridium-{release_version}-scoop.json")
+  if not policy.is_preview(release_version):
+    release_assets.generate_updater_manifest(directory, directory / "latest.json", True)
+  scoop.generate_release_manifest(directory, directory / policy.scoop_manifest_name(release_version))
   document = build_input_sbom.generate(build_input_sbom.ROOT, release_version, git_output("rev-parse", "HEAD"))
   (directory / f"tauridium-{release_version}-build-inputs.cdx.json").write_text(
       json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -48,11 +50,15 @@ def verify(directory: Path) -> list[Path]:
   expected_lines = [f"{policy.digest(path)}  {path.name}" for path in files if path.name != "SHA256SUMS"]
   if checksum_lines != sorted(expected_lines, key=lambda value: value.split("  ", 1)[1]):
     raise SystemExit("error: checksums differ from the exact published snapshot")
-  with tempfile.TemporaryDirectory(prefix="tauridium-public-metadata-") as temporary:
-    expected_updater = release_assets.generate_updater_manifest(directory, Path(temporary) / "latest.json", True)
-    if json.loads((directory / "latest.json").read_text(encoding="utf-8")) != expected_updater:
-      raise SystemExit("error: updater metadata differs from the verified canonical artifact signatures")
-  scoop.validate_release_manifest(directory / f"tauridium-{release_version}-scoop.json", directory)
+  if policy.is_preview(release_version):
+    for signature in (path for path in files if path.suffix == ".sig"):
+      verify_signature(signature.with_suffix(""), signature, release_version)
+  else:
+    with tempfile.TemporaryDirectory(prefix="tauridium-public-metadata-") as temporary:
+      expected_updater = release_assets.generate_updater_manifest(directory, Path(temporary) / "latest.json", True)
+      if json.loads((directory / "latest.json").read_text(encoding="utf-8")) != expected_updater:
+        raise SystemExit("error: updater metadata differs from the verified canonical artifact signatures")
+  scoop.validate_release_manifest(directory / policy.scoop_manifest_name(release_version), directory)
   return files
 
 

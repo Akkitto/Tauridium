@@ -5,7 +5,11 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const ENTRY: &str = "[Desktop Entry]\nType=Application\nName=Tauridium\nExec=tauridium\nTryExec=tauridium\nIcon=dev.brani.tauridium\nTerminal=false\nX-Tauridium-Nix-Autostart=true\n";
+const ENTRY: &str = if crate::distribution::is_preview() {
+    "[Desktop Entry]\nType=Application\nName=Tauridium Preview\nExec=tauridium-preview\nTryExec=tauridium-preview\nIcon=dev.brani.tauridium.preview\nTerminal=false\nX-Tauridium-Nix-Autostart=true\n"
+} else {
+    "[Desktop Entry]\nType=Application\nName=Tauridium\nExec=tauridium\nTryExec=tauridium\nIcon=dev.brani.tauridium\nTerminal=false\nX-Tauridium-Nix-Autostart=true\n"
+};
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 fn config_dir() -> Result<PathBuf, String> {
@@ -21,7 +25,9 @@ pub fn set_enabled(enabled: bool) -> Result<bool, String> {
 }
 
 fn entry_path(config: &Path) -> PathBuf {
-    config.join("autostart/dev.brani.tauridium.desktop")
+    config
+        .join("autostart")
+        .join(format!("{}.desktop", crate::distribution::application_id()))
 }
 
 fn enabled_at(config: &Path) -> Result<bool, String> {
@@ -47,6 +53,14 @@ fn enabled_at(config: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
+fn native_entry_name() -> &'static str {
+    if crate::distribution::is_preview() {
+        "Tauridium Preview.desktop"
+    } else {
+        "tauridium.desktop"
+    }
+}
+
 fn set_enabled_at(config: &Path, enabled: bool) -> Result<bool, String> {
     let current = enabled_at(config)?;
     if current == enabled {
@@ -66,7 +80,7 @@ fn set_enabled_at(config: &Path, enabled: bool) -> Result<bool, String> {
             .map_err(|error| format!("Unable to disable Nix autostart: {error}"))?;
         return Ok(false);
     }
-    if fs::symlink_metadata(directory.join("tauridium.desktop")).is_ok() {
+    if fs::symlink_metadata(directory.join(native_entry_name())).is_ok() {
         return Err("Disable or remove the previous native Tauridium autostart entry before enabling Nix autostart".into());
     }
     fs::create_dir_all(&directory)
@@ -164,7 +178,7 @@ mod tests {
     fn legacy_native_entry_is_not_removed_or_duplicated() {
         let config = Config::new();
         fs::create_dir(config.0.join("autostart")).unwrap();
-        let legacy = config.0.join("autostart/tauridium.desktop");
+        let legacy = config.0.join("autostart").join(native_entry_name());
         fs::write(&legacy, "legacy entry").unwrap();
         assert!(set_enabled_at(&config.0, true).is_err());
         assert!(!set_enabled_at(&config.0, false).unwrap());

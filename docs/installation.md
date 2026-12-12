@@ -16,6 +16,32 @@ See [Arch packaging](../packaging/aur/README.md) for commands, updates and remov
 These recipes are available locally; no AUR submission or public pacman repository
 is advertised. Only Arch x86_64 is currently targeted.
 
+## Preview releases
+
+Tauridium Preview installs alongside Tauridium and starts with its own local profile.
+On Windows, add the existing bucket once and install the preview package:
+
+```powershell
+scoop bucket add akkitto https://github.com/Akkitto/scoop-bucket-master
+scoop install tauridium-preview
+```
+
+If you already use this bucket, run only the install command. To update, run
+`scoop update` followed by `scoop update tauridium-preview`. The Start Menu shortcut is
+**Tauridium Preview**. You can also use the preview Windows installer or Linux AppImage
+from the matching [GitHub pre-release](https://github.com/Akkitto/Tauridium/releases).
+
+On Nix, select an exact preview tag. For example:
+
+```sh
+nix run github:Akkitto/Tauridium/v1.1.0-rc.1
+nix profile install github:Akkitto/Tauridium/v1.1.0-rc.1
+```
+
+The installed Nix launcher is `tauridium-preview`. To test with an existing configuration,
+export a backup from stable and import it into Preview. Web session cookies and remembered
+credentials stay in their respective profiles.
+
 ## Windows
 
 Tauridium publishes native Windows installers and portable ZIP archives for x64 and ARM64.

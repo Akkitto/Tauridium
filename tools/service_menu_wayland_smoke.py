@@ -23,7 +23,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from nix_smoke import isolated_environment
+from nix_smoke import application_id, isolated_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 WIDTH, HEIGHT = 1280, 960
@@ -63,6 +63,7 @@ class NativeDisplay:
                         WLR_HEADLESS_OUTPUTS="1", WLR_LIBINPUT_NO_DEVICES="1",
                         LIBGL_ALWAYS_SOFTWARE="1", WEBKIT_DISABLE_DMABUF_RENDERER="1")
         self.app = self.sway = self.pointer = self.keyboard = None
+        self.app_id = None
         self.logs = []
         self.trace = output / "application-wayland.log"
 
@@ -138,7 +139,7 @@ class NativeDisplay:
     def assert_native(self, name):
         tree, windows = self.tree()
         (self.output / f"{name}-tree.json").write_text(json.dumps(tree, indent=2) + "\n", encoding="utf-8")
-        own = [window for window in windows if window.get("app_id") == "tauridium"]
+        own = [window for window in windows if window.get("app_id") == self.app_id]
         if len(windows) != 1 or len(own) != 1 or own[0].get("shell") != "xdg_shell" or own[0].get("window") is not None:
             raise RuntimeError("Expected exactly one native Wayland Tauridium toplevel")
         if os.getpgid(own[0]["pid"]) != self.app.pid:
@@ -250,11 +251,12 @@ bar {{ mode invisible }}
         self.run(binary, "--build-info-file", info)
         if json.loads(info.read_text(encoding="utf-8")).get("buildMode") != "production":
             raise RuntimeError("Wayland gate requires a genuine production custom-protocol build")
+        self.app_id = binary.name
         app_env = dict(self.env, WAYLAND_DEBUG="client")
         self.app = subprocess.Popen(["dbus-run-session", f"--config-file={bus}", "--", str(binary),
                                      "--startup-diagnostics"], env=app_env, stdout=self.log("application-wayland.log"),
                                     stderr=subprocess.STDOUT, start_new_session=True)
-        self.wait(lambda: any(window.get("app_id") == "tauridium" and window.get("visible")
+        self.wait(lambda: any(window.get("app_id") == self.app_id and window.get("visible")
                               for window in self.tree()[1]), "native fixture window")
 
     def close(self):
@@ -358,7 +360,8 @@ catch(error){if(/not permitted|not authorized|restricted|not allowed|denied/i.te
                 root = Path(temporary)
                 display = NativeDisplay(root, case_output, helper)
                 try:
-                    data = root / "data/dev.brani.tauridium"
+                    app_id = application_id(binary, root, display.env)
+                    data = root / "data" / app_id
                     data.mkdir(parents=True)
                     downloads = root / "Downloads/Reports"
                     downloads.mkdir(parents=True)
@@ -514,7 +517,7 @@ catch(error){if(/not permitted|not authorized|restricted|not allowed|denied/i.te
                         if event not in trace:
                             raise RuntimeError(f"Missing real native download diagnostic: {event}")
                     input_recovery("AFTERTOAST", "toast-input-recovery")
-                    display.run("swaymsg", '[app_id="tauridium"] floating enable, resize set width 1100 px height 760 px, move position 0 0')
+                    display.run("swaymsg", f'[app_id="{display.app_id}"] floating enable, resize set width 1100 px height 760 px, move position 0 0')
                     display.wait(lambda: any(window.get("rect", {}).get("width") == 1100
                                              and window.get("rect", {}).get("height") == 760
                                              for window in display.tree()[1]), "native owner resize")

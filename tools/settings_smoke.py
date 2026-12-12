@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import time
 
-from nix_smoke import isolated_environment
+from nix_smoke import application_id, isolated_environment
 
 
 def control_phrase(rows: list[dict], label: str, *, checkbox=False) -> tuple[int, int] | None:
@@ -113,7 +113,8 @@ def main() -> int:
         root = Path(temporary)
         env = isolated_environment(root)
         env.update(GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1", WEBKIT_DISABLE_DMABUF_RENDERER="1")
-        data = root / "data/dev.brani.tauridium"
+        app_id = application_id(args.binary, root, env)
+        data = root / "data" / app_id
         data.mkdir()
         settings = {"theme": theme, "closeToSystemTray": False, "fetchMissingServiceIcons": False,
                     "customTitleTemplatesEnabled": True, "windowTitleTemplate": title,

@@ -23,9 +23,14 @@
   dbus,
 }:
 
+let
+  config = lib.importJSON ../../src-tauri/tauri.conf.json;
+  program = if lib.hasInfix "-" config.version then "tauridium-preview" else "tauridium";
+  desktopId = config.identifier;
+in
 rustPlatform.buildRustPackage (finalAttrs: {
-  pname = "tauridium";
-  version = (lib.importJSON ../../package.json).version;
+  pname = program;
+  inherit (config) version;
 
   # Explicit inclusion excludes worktree output, credentials, .git and caches.
   src = lib.fileset.toSource {
@@ -62,11 +67,11 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   cargoRoot = "src-tauri";
   buildAndTestSubdir = finalAttrs.cargoRoot;
-  cargoDepsName = finalAttrs.pname;
-  cargoHash = "sha256-VsJaYY4Zoa+718+NbC/cpmnCCKDOCKKf6ktLlSotQZI=";
+  cargoDepsName = "tauridium";
+  cargoHash = "sha256-jJ9wq+myrBmOJdlPIG5Zf9CzmxI7C7K6PmjISs9qvoU=";
   npmDeps = fetchNpmDeps {
     inherit (finalAttrs) src;
-    hash = "sha256-kugcvD1YvrDdKVyN1xU8eHdab88VijxhsPlOzYxty58=";
+    hash = "sha256-Esc74pIhsrX1ejpSNEx9LOdKegKMeUFTztmjpv0Z3ps=";
   };
   npmRoot = ".";
   env.npm_config_ignore_scripts = "true";
@@ -102,12 +107,20 @@ rustPlatform.buildRustPackage (finalAttrs: {
   dontTauriInstall = true;
   installPhase = ''
     runHook preInstall
-    install -Dm755 target/${stdenv.hostPlatform.rust.cargoShortTarget}/release/tauridium "$out/bin/tauridium"
-    install -Dm644 data/dev.brani.tauridium.desktop "$out/share/applications/dev.brani.tauridium.desktop"
-    install -Dm644 data/dev.brani.tauridium.metainfo.xml "$out/share/metainfo/dev.brani.tauridium.metainfo.xml"
-    install -Dm644 src-tauri/icons/icon.png "$out/share/icons/hicolor/512x512/apps/dev.brani.tauridium.png"
-    install -Dm644 data/dev.brani.tauridium.svg "$out/share/icons/hicolor/scalable/apps/dev.brani.tauridium.svg"
-    install -Dm644 LICENSE "$out/share/licenses/tauridium/LICENSE"
+    install -Dm755 target/${stdenv.hostPlatform.rust.cargoShortTarget}/release/tauridium "$out/bin/${program}"
+    desktop="$out/share/applications/${desktopId}.desktop"
+    metainfo="$out/share/metainfo/${desktopId}.metainfo.xml"
+    mkdir -p "$(dirname "$desktop")" "$(dirname "$metainfo")"
+    substitute data/dev.brani.tauridium.desktop "$desktop" \
+      --replace-fail 'Name=Tauridium' 'Name=${config.productName}' \
+      --replace-fail 'Exec=tauridium' 'Exec=${program}' \
+      --replace-fail 'Icon=dev.brani.tauridium' 'Icon=${desktopId}'
+    substitute data/dev.brani.tauridium.metainfo.xml "$metainfo" \
+      --replace-fail '<name>Tauridium</name>' '<name>${config.productName}</name>' \
+      --replace-fail 'dev.brani.tauridium' '${desktopId}'
+    install -Dm644 src-tauri/icons/icon.png "$out/share/icons/hicolor/512x512/apps/${desktopId}.png"
+    install -Dm644 data/dev.brani.tauridium.svg "$out/share/icons/hicolor/scalable/apps/${desktopId}.svg"
+    install -Dm644 LICENSE "$out/share/licenses/${program}/LICENSE"
     runHook postInstall
   '';
   preFixup = ''
@@ -130,16 +143,16 @@ rustPlatform.buildRustPackage (finalAttrs: {
   ];
   installCheckPhase = ''
     runHook preInstallCheck
-    desktop-file-validate "$out/share/applications/dev.brani.tauridium.desktop"
-    appstreamcli validate --no-net "$out/share/metainfo/dev.brani.tauridium.metainfo.xml"
-    test -x "$out/bin/tauridium"
-    test -s "$out/share/icons/hicolor/512x512/apps/dev.brani.tauridium.png"
-    "$out/bin/tauridium" --build-info-file "$TMPDIR/tauridium-build-info.json"
+    desktop-file-validate "$out/share/applications/${desktopId}.desktop"
+    appstreamcli validate --no-net "$out/share/metainfo/${desktopId}.metainfo.xml"
+    test -x "$out/bin/${program}"
+    test -s "$out/share/icons/hicolor/512x512/apps/${desktopId}.png"
+    "$out/bin/${program}" --build-info-file "$TMPDIR/tauridium-build-info.json"
     python3 - "$TMPDIR/tauridium-build-info.json" <<'PY'
     import json, sys
     with open(sys.argv[1], encoding="utf-8") as handle:
         info = json.load(handle)
-    assert info["buildMode"] == "production", info
+    assert info["buildMode"] == "production" and info["identifier"] == "${desktopId}", info
     policy = info["distribution"]
     assert policy["mode"] == "nix" and policy["updaterManagedExternally"] is True, info
     for flag in ("portalFileAccess", "portalNotifications", "portalAutostart", "downloadsRequireDestination", "automaticBackupsUsePrivateStorage"):
@@ -151,7 +164,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     description = "Native WebView desktop hub for web services and workspaces";
     homepage = "https://github.com/Akkitto/Tauridium";
     license = lib.licenses.mit;
-    mainProgram = "tauridium";
+    mainProgram = program;
     platforms = [
       "x86_64-linux"
       "aarch64-linux"

@@ -20,12 +20,12 @@
 </script>
 
 <section class="settings-section" aria-labelledby="settings-updates-version">
-                <div class="section-heading"><h3 id="settings-updates-version">Updates</h3><p>{distributionInfo.updaterManagedExternally ? managedUpdateText(distributionInfo.mode).description : "Keep Tauridium current using signed releases published through the project repository."}</p></div>
+                <div class="section-heading"><h3 id="settings-updates-version">Updates</h3><p>{distributionInfo.updaterManagedExternally ? managedUpdateText(distributionInfo.mode, appVer).description : "Keep Tauridium current using signed releases published through the project repository."}</p></div>
                 <div class="settings-list">
                   <div class="setting-card">
                     <div class="setting-copy"><span class="setting-label">Current version</span><span class="setting-description">Tauridium {appVer ? `v${appVer}` : "version information is loading"}.</span></div>
                     {#if distributionInfo.updaterManagedExternally}
-                      <span class="status-badge">{managedUpdateText(distributionInfo.mode).badge}</span>
+                      <span class="status-badge">{managedUpdateText(distributionInfo.mode, appVer).badge}</span>
                     {:else if updates.updateInfo}
                       <button class="primary" disabled={updates.updInstalling} onclick={updates.doInstall}>{updates.updInstalling ? "Installing…" : `Update to v${updates.updateInfo.version}`}</button>
                     {:else}
@@ -33,7 +33,7 @@
                     {/if}
                   </div>
                   {#if distributionInfo.updaterManagedExternally}
-                    <p class="settings-status">{managedUpdateText(distributionInfo.mode).status}</p>
+                    <p class="settings-status">{managedUpdateText(distributionInfo.mode, appVer).status}</p>
                   {:else}
                     {#if updates.updateInfo}<p class="settings-status">Version {updates.updateInfo.version} is available. Tauridium will restart after installation.</p>{/if}
                     {#if updates.updStatus}<p class="settings-status">{updates.updStatus}</p>{/if}

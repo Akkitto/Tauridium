@@ -7,7 +7,6 @@ import binascii
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -53,8 +52,7 @@ def sign(assets: Path, output: Path, release_version: str, *, executable: str) -
     if sys.platform != "linux" or not Path("/dev/shm").is_dir():
       raise SystemExit("error: isolated key custody requires Linux shared-memory staging")
     executable = pinned_signer(executable)
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", release_version):
-      raise SystemExit("error: invalid signing release version")
+    policy.is_preview(release_version)
     if output.exists() or output.is_symlink():
       raise SystemExit("error: signing requires a fresh output directory")
     # No ZIP, PE, MSI or other complex artifact parsers under key custody.

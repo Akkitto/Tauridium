@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.1.0-rc.1] - 2026-12-12
+
+### Added
+
+- Publish Tauridium Preview as an opt-in channel with a separate application profile, Windows
+  shortcut, Scoop package and Nix launcher.
+- Add Settings search, cross-workspace service search, and copyable support information.
+- Add Show in folder for completed downloads and a bounded Recent Downloads list with optional
+  retention across sessions.
+- Add Feature, Balanced and Performance presets with fine-tuning, plus explanations for why
+  a service stays awake.
+
+### Changed
+
+- Reduce idle WebView2 work through visibility management, change-driven badges and
+  eligibility-aware preload and lifecycle scheduling.
+- Add opt-in adaptive suspension and hibernation for eligible Windows services.
+- Add built-in service recipes and retain fetched service icons across Performance restarts.
+
+### Fixed
+
+- Honor service URL overrides on official recipes and preserve custom and legacy recipe behavior.
+- Update the app and verified builder to serde_json 1.0.157 and refresh the locked packaging inputs.
+
 ## [1.0.14] - 2026-11-22
 
 - Fix the newly reported nested blob URL stack-overflow denial of service in both application and patched build tooling; add an origin-parsing regression.

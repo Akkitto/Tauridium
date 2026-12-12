@@ -70,9 +70,11 @@ class Feature0500Tests(unittest.TestCase):
     self.assertIn('repository = "https://github.com/Akkitto/Tauridium"', self.cargo)
 
   def test_runtime_identity_and_updater_use_current_namespace(self) -> None:
-    self.assertEqual(self.tauri["identifier"], "dev.brani.tauridium")
+    preview = "-" in self.tauri["version"]
+    expected = "dev.brani.tauridium.preview" if preview else "dev.brani.tauridium"
+    self.assertEqual(self.tauri["identifier"], expected)
     self.assertIn('"dev.brani.tauridium.dev"', self.single_instance)
-    self.assertIn('"dev.brani.tauridium"', self.single_instance)
+    self.assertIn("crate::distribution::application_id()", self.single_instance)
     self.assertEqual(
       self.tauri["plugins"]["updater"]["endpoints"],
       ["https://github.com/Akkitto/Tauridium/releases/latest/download/latest.json"],

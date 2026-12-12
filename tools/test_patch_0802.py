@@ -16,7 +16,7 @@ class Patch0802Tests(unittest.TestCase):
 
   def test_release_identity_remains_synchronized_after_0802(self) -> None:
     version = json.loads(self.read("package.json"))["version"]
-    self.assertGreaterEqual(tuple(map(int, version.split("."))), (0, 8, 2))
+    self.assertGreaterEqual(tuple(map(int, version.split("-", 1)[0].split("."))), (0, 8, 2))
     self.assertEqual(json.loads(self.read("src-tauri/tauri.conf.json"))["version"], version)
     self.assertIn(f'version = "{version}"', self.read("src-tauri/Cargo.toml"))
     self.assertIn(f'name = "tauridium"\nversion = "{version}"', self.read("src-tauri/Cargo.lock"))
