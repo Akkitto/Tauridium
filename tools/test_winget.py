@@ -34,7 +34,9 @@ class WinGetTests(unittest.TestCase):
   def test_package_identity_matches_the_original_application(self):
     config = json.loads((winget.ROOT / 'src-tauri/tauri.conf.json').read_text(encoding='utf-8'))
     self.assertEqual(winget.PACKAGE, 'dev.brani.tauridium')
-    self.assertEqual(winget.PACKAGE, config['identifier'])
+    from release_policy import is_preview
+    expected = winget.PACKAGE + (".preview" if is_preview(config["version"]) else "")
+    self.assertEqual(config["identifier"], expected)
     script = (winget.ROOT / 'tools/test_winget_install.ps1').read_text(encoding='utf-8')
     self.assertNotIn('Akkitto.Tauridium', script)
     self.assertIn(winget.PACKAGE, script)

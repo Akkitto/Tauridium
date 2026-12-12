@@ -56,7 +56,7 @@ mod windows {
     const APP_IDENTIFIER: &str = if cfg!(debug_assertions) {
         "dev.brani.tauridium.dev"
     } else {
-        "dev.brani.tauridium"
+        crate::distribution::application_id()
     };
     const ACTIVATION_RETRY_WINDOW: Duration = Duration::from_secs(5);
     const ACTIVATION_UI_TIMEOUT: Duration = Duration::from_secs(4);

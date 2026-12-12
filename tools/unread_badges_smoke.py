@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 
-from nix_smoke import isolated_environment
+from nix_smoke import application_id, isolated_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 HTML = br'''<!doctype html><html><head><meta charset="utf-8">
@@ -128,7 +128,8 @@ def main():
                 subprocess.run([str(binary), "--build-info-file", str(info)], env=environment, check=True, timeout=20)
                 if json.loads(info.read_text(encoding="utf-8")).get("buildMode") != "production":
                     raise RuntimeError("Badge smoke requires an actual production executable")
-                data = profile / "data/dev.brani.tauridium"
+                app_id = application_id(binary, profile, environment)
+                data = profile / "data" / app_id
                 data.mkdir(parents=True)
                 url = f"http://127.0.0.1:{server.server_port}/fixture"
                 recipe_id = "github" if kind == "github" else "badge-probe"
@@ -147,12 +148,12 @@ def main():
                 if kind == "github":
                     # Exercise the real pinned-cache loader, not a personal recipe
                     # that intentionally bypasses the stock GitHub adapter.
-                    cache = profile / "cache/dev.brani.tauridium/remote-recipes" / args.recipe_revision
+                    cache = profile / "cache" / app_id / "remote-recipes" / args.recipe_revision
                     cache.mkdir(parents=True)
                     (cache / "github.json").write_text(json.dumps(package), encoding="utf-8")
                     (cache / "github.webview.js").write_bytes((args.fixtures / "github.js").read_bytes())
                 else:
-                    recipe = profile / "config/dev.brani.tauridium/recipes" / recipe_id
+                    recipe = profile / "config" / app_id / "recipes" / recipe_id
                     recipe.mkdir(parents=True)
                     (recipe / "package.json").write_text(json.dumps(package), encoding="utf-8")
                     if kind != "api":

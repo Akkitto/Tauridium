@@ -17,6 +17,7 @@ env:
 
 jobs:
   chocolatey:
+    if: ${{ !contains(github.ref_name, '-') }}
     uses: ./.github/workflows/chocolatey.yml
 
   security:
@@ -26,11 +27,13 @@ jobs:
     uses: ./.github/workflows/nix.yml
 
   arch:
+    if: ${{ !contains(github.ref_name, '-') }}
     uses: ./.github/workflows/arch.yml
 
   gate:
     name: Release gates
     needs: [security, chocolatey]
+    if: ${{ !cancelled() && needs.security.result == 'success' && (needs.chocolatey.result == 'success' || (contains(github.ref_name, '-') && needs.chocolatey.result == 'skipped')) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     permissions:
@@ -183,7 +186,7 @@ jobs:
         shell: pwsh
         run: powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File tools/test_windows_titlebar.ps1 -Binary "src-tauri/target/${{ matrix.target }}/release/tauridium.exe"
       - name: Build updater-free Linux system package
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !contains(github.ref_name, '-')
         run: just system-package ${{ matrix.target }}
       - name: Collect exact unsigned native asset set
         run: just package-native ${{ matrix.target }}
@@ -257,6 +260,7 @@ jobs:
             -PreviousVersion '0.0.0'
 
   arch-binary:
+    if: ${{ !contains(github.ref_name, '-') }}
     name: Arch x86_64 binary installation
     needs: build
     runs-on: ubuntu-22.04
@@ -282,6 +286,12 @@ jobs:
   verify:
     name: Keyless candidate verification
     needs: [handoff, build, scoop, nix, arch, arch-binary]
+    if: >-
+      ${{ !cancelled() &&
+          needs.handoff.result == 'success' && needs.build.result == 'success' &&
+          needs.scoop.result == 'success' && needs.nix.result == 'success' &&
+          ((needs.arch.result == 'success' && needs.arch-binary.result == 'success') ||
+           (contains(github.ref_name, '-') && needs.arch.result == 'skipped' && needs.arch-binary.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:

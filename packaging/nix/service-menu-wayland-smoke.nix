@@ -28,7 +28,7 @@ pkgs.writeShellApplication {
   text = ''
     export PYTHONPATH=${pkgs.writeTextDir "nix_smoke.py" (builtins.readFile ../../tools/nix_smoke.py)}
     exec python3 ${../../tools/service_menu_wayland_smoke.py} \
-      --binary ${package}/bin/tauridium \
+      --binary ${pkgs.lib.getExe package} \
       --input-helper ${inputHelper}/bin/tauridium-wayland-input \
       --output "$PWD/release/evidence/service-menu-wayland" "$@"
   '';

@@ -18,7 +18,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
+      - name: Read package channel
+        id: channel
+        shell: bash
+        run: |
+          echo "stable=$(python3 -c 'from tools.release_policy import is_preview; import json; print(str(not is_preview(json.load(open("src-tauri/tauri.conf.json"))["version"])).lower())')" >> "$GITHUB_OUTPUT"
       - name: Prepare exact clean source snapshot
+        if: steps.channel.outputs.stable == 'true'
         run: python3 tools/aur.py prepare --output "$RUNNER_TEMP/arch-input"
       - name: Build and test a real package on isolated Arch Linux
+        if: steps.channel.outputs.stable == 'true'
         run: python3 tools/arch_acceptance.py "$RUNNER_TEMP/arch-input"

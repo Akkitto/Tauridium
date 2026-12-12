@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 
-from nix_smoke import isolated_environment
+from nix_smoke import application_id, isolated_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 NAVIGATIONS = ("tauri://localhost/index.html", "http://tauri.localhost/index.html",
@@ -146,8 +146,9 @@ def main() -> int:
     for server in servers:
       threading.Thread(target=server.serve_forever, daemon=True).start()
     first, second = (f"http://127.0.0.1:{server.server_port}" for server in servers)
-    data = root / "data/dev.brani.tauridium"
-    recipe = root / "config/dev.brani.tauridium/recipes/security-probe"
+    app_id = application_id(binary, root, environment)
+    data = root / "data" / app_id
+    recipe = root / "config" / app_id / "recipes/security-probe"
     data.mkdir(parents=True)
     recipe.mkdir(parents=True)
     settings = {"fetchMissingServiceIcons": False, "preloadServices": False, "downloadToasts": False,

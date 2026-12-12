@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 
+from release_policy import is_preview
+
 ROOT = Path(__file__).resolve().parents[1]
 SIGNING_PREFIXES = ("TAURI_SIGNING_", "TAURI_PRIVATE_KEY", "APPLE_CERTIFICATE", "APPLE_API_KEY",
                     "APPLE_API_ISSUER", "APPLE_ID", "APPLE_PASSWORD", "CSC_")
@@ -63,6 +65,13 @@ def build(arguments: list[str]) -> int:
                          capture_output=True, text=True, check=False, timeout=30)
   if probe.returncode or probe.stdout.strip() != "tauri-cli " + policy["tauriCliBuild"]:
     raise SystemExit("error: native build requires the exact pinned Tauri CLI; run just init")
+  release_version = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["version"]
+  if is_preview(release_version) and "--no-bundle" not in arguments and not any(
+      option == "--bundles" or option.startswith("--bundles=") for option in arguments):
+    bundles = {"Windows": "nsis", "Linux": "appimage"}.get(platform.system())
+    if bundles is None:
+      raise SystemExit("error: preview installers are supported on Windows and Linux")
+    arguments = [*arguments, "--bundles", bundles]
   if needs_linux_media(arguments):
     from linux_audio import require_gstreamer
     require_gstreamer()

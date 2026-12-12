@@ -15,12 +15,15 @@ from typing import Any
 from urllib.parse import quote
 
 from package_release import ZIP_TIME, add_file, inspect_runtime, version
+from release_policy import is_preview, scoop_manifest_name
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "Akkitto/Tauridium"
 TEMPLATE = ROOT / "packaging" / "scoop" / "tauridium.json.template"
 DESCRIPTION = "Lightweight Tauri-based web app service and workspace hub"
 HOMEPAGE = f"https://github.com/{REPOSITORY}"
+PREVIEW_DESCRIPTION = f"{DESCRIPTION} (preview channel)"
+PREVIEW_SHORTCUT = "Tauridium Preview"
 LICENSE = "MIT"
 WEBVIEW2_NOTE = (
   "Requires Microsoft Edge WebView2 Runtime. Windows 10 (April 2018 or later) and "
@@ -169,7 +172,9 @@ def load_template() -> dict[str, Any]:
 
 
 def validate_manifest_shape(document: dict[str, Any], *, template: bool) -> None:
-  if tuple(document.keys()) != ROOT_FIELD_ORDER:
+  preview = not template and is_preview(version())
+  field_order = ROOT_FIELD_ORDER[:-2] if preview else ROOT_FIELD_ORDER
+  if tuple(document.keys()) != field_order:
     raise SystemExit(
       "error: Scoop manifest fields are not in the official contribution-guide order; "
       f"found {tuple(document.keys())}"
@@ -181,11 +186,10 @@ def validate_manifest_shape(document: dict[str, Any], *, template: bool) -> None
       f"found {document.get('version')!r}"
     )
   for key, expected in (
-    ("description", DESCRIPTION),
+    ("description", PREVIEW_DESCRIPTION if preview else DESCRIPTION),
     ("homepage", HOMEPAGE),
     ("license", LICENSE),
     ("notes", WEBVIEW2_NOTE),
-    ("checkver", "github"),
   ):
     if document.get(key) != expected:
       raise SystemExit(f"error: Scoop manifest {key} is not canonical")
@@ -195,18 +199,21 @@ def validate_manifest_shape(document: dict[str, Any], *, template: bool) -> None
     raise SystemExit(
       "error: Tauridium state lives in standard OS user-data directories; Scoop persist must not duplicate it"
     )
-  if document.get("shortcuts") != [["tauridium.exe", "Tauridium"]]:
-    raise SystemExit("error: Scoop manifest must create only the Tauridium GUI shortcut")
+  if document.get("shortcuts") != [["tauridium.exe", PREVIEW_SHORTCUT if preview else "Tauridium"]]:
+    raise SystemExit("error: Scoop manifest must create only the channel's GUI shortcut")
+  if not preview and document.get("checkver") != "github":
+    raise SystemExit("error: stable Scoop updates must follow GitHub's latest stable release")
 
   architecture = document.get("architecture")
   if not isinstance(architecture, dict) or tuple(architecture.keys()) != ("64bit", "arm64"):
     raise SystemExit("error: Scoop manifest must provide ordered 64bit and arm64 architectures")
-  autoupdate = document.get("autoupdate")
-  if not isinstance(autoupdate, dict) or tuple(autoupdate.keys()) != ("architecture",):
-    raise SystemExit("error: Scoop autoupdate must contain only its architecture map")
-  auto_arch = autoupdate.get("architecture")
-  if not isinstance(auto_arch, dict) or tuple(auto_arch.keys()) != ("64bit", "arm64"):
-    raise SystemExit("error: Scoop autoupdate must cover 64bit and arm64")
+  if not preview:
+    autoupdate = document.get("autoupdate")
+    if not isinstance(autoupdate, dict) or tuple(autoupdate.keys()) != ("architecture",):
+      raise SystemExit("error: Scoop autoupdate must contain only its architecture map")
+    auto_arch = autoupdate.get("architecture")
+    if not isinstance(auto_arch, dict) or tuple(auto_arch.keys()) != ("64bit", "arm64"):
+      raise SystemExit("error: Scoop autoupdate must cover 64bit and arm64")
 
   release_version = "{{version}}" if template else version()
   for target, (asset_arch, scoop_arch) in WINDOWS_TARGETS.items():
@@ -225,6 +232,8 @@ def validate_manifest_shape(document: dict[str, Any], *, template: bool) -> None
     elif not isinstance(hash_value, str) or not SHA256_RE.fullmatch(hash_value):
       raise SystemExit(f"error: Scoop architecture {scoop_arch} hash is not SHA-256")
 
+    if preview:
+      continue
     auto_entry = auto_arch.get(scoop_arch)
     if not isinstance(auto_entry, dict) or tuple(auto_entry.keys()) != ("url",):
       raise SystemExit(f"error: Scoop autoupdate {scoop_arch} must contain only url")
@@ -269,6 +278,11 @@ def generate_release_manifest(assets_dir: Path, output: Path) -> dict[str, Any]:
   document = replace_placeholders(load_template(), replacements)
   if not isinstance(document, dict):
     raise SystemExit("error: rendered Scoop manifest root must be an object")
+  if is_preview(version()):
+    document["description"] = PREVIEW_DESCRIPTION
+    document["shortcuts"] = [["tauridium.exe", PREVIEW_SHORTCUT]]
+    del document["checkver"]
+    del document["autoupdate"]
   validate_manifest_shape(document, template=False)
   output.parent.mkdir(parents=True, exist_ok=True)
   output.write_text(json.dumps(document, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -307,9 +321,11 @@ def generate_local_manifest(
     raise SystemExit("error: local Scoop checkver and autoupdate URLs must be supplied together")
   validate_portable_archive(portable)
   _asset_arch, scoop_arch = WINDOWS_TARGETS[target]
+  release_version = version()
+  preview = is_preview(release_version)
   document: dict[str, Any] = {
-    "version": version(),
-    "description": DESCRIPTION,
+    "version": release_version,
+    "description": PREVIEW_DESCRIPTION if preview else DESCRIPTION,
     "homepage": HOMEPAGE,
     "license": LICENSE,
     "notes": WEBVIEW2_NOTE,
@@ -319,12 +335,12 @@ def generate_local_manifest(
         "hash": sha256(portable),
       }
     },
-    "shortcuts": [["tauridium.exe", "Tauridium"]],
+    "shortcuts": [["tauridium.exe", PREVIEW_SHORTCUT if preview else "Tauridium"]],
   }
   if checkver_url is not None and autoupdate_url is not None:
     document["checkver"] = {
       "url": checkver_url,
-      "regex": r"([\d.]+)",
+      "regex": r"^(\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?)$",
     }
     document["autoupdate"] = {
       "architecture": {
@@ -399,7 +415,7 @@ def main() -> int:
     output = (
       args.output.resolve()
       if args.output
-      else assets_dir / f"tauridium-{version()}-scoop.json"
+      else assets_dir / scoop_manifest_name(version())
     )
     generate_release_manifest(assets_dir, output)
     print(output)

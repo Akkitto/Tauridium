@@ -2,7 +2,8 @@ import fs from "node:fs";
 
 const raw = process.argv[2] ?? process.env.GITHUB_REF_NAME ?? "";
 const version = raw.replace(/^v/, "");
-if (!/^\d+\.\d+\.\d+$/.test(version)) {
+const versionPattern = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?$/;
+if (!versionPattern.test(version)) {
   throw new Error(`invalid release version/tag: ${raw || "<empty>"}`);
 }
 
@@ -13,7 +14,11 @@ function writeJson(path, mutate) {
 }
 
 writeJson("src-tauri/tauri.conf.json", (tauri) => {
+  const preview = version.includes("-");
   tauri.version = version;
+  tauri.identifier = preview ? "dev.brani.tauridium.preview" : "dev.brani.tauridium";
+  tauri.productName = preview ? "Tauridium Preview" : "Tauridium";
+  tauri.app.windows.find((window) => window.label === "main").title = tauri.productName;
 });
 
 writeJson("package.json", (pkg) => {
@@ -66,7 +71,7 @@ const readme = fs.readFileSync(readmePath, "utf8");
 // Keep README examples generic where possible. If a target-qualified runtime example
 // contains a concrete release version, synchronize it without requiring such an example.
 const updatedReadme = readme.replace(
-  /tauridium-\d+\.\d+\.\d+-run-/g,
+  /tauridium-\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?-run-/g,
   `tauridium-${version}-run-`,
 );
 if (updatedReadme !== readme) {
@@ -77,8 +82,8 @@ if (updatedReadme !== readme) {
 for (const path of ["docs/NIX.md", "docs/examples/nix/flake.nix"]) {
   const source = fs.readFileSync(path, "utf8");
   const updated = source
-    .replace(/github:Akkitto\/Tauridium\/v\d+\.\d+\.\d+/g, `github:Akkitto/Tauridium/v${version}`)
-    .replace(/v\d+\.\d+\.\d+ cannot discover/g, `v${version} cannot discover`);
+    .replace(/github:Akkitto\/Tauridium\/v\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?/g, `github:Akkitto/Tauridium/v${version}`)
+    .replace(/v\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)? cannot discover/g, `v${version} cannot discover`);
   if (updated !== source) fs.writeFileSync(path, updated);
 }
 

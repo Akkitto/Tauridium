@@ -38,6 +38,19 @@ def sign_in_screen_rendered(text: str) -> bool:
   return all(label in text for label in ("Tauridium", "Email", "Password", "without an account"))
 
 
+def application_id(binary: Path, profile: Path, environment: dict[str, str]) -> str:
+  # Ask the runtime itself when fixture data must exist before its first GUI launch.
+  output = profile / "fixture-build-info.json"
+  subprocess.run([str(binary.resolve()), "--build-info-file", str(output)],
+                 env=environment, check=True, timeout=30)
+  info = json.loads(output.read_text(encoding="utf-8"))
+  identifier = info.get("identifier")
+  if info.get("name") != "Tauridium" or identifier not in (
+      "dev.brani.tauridium", "dev.brani.tauridium.preview"):
+    raise RuntimeError("Unexpected Tauridium profile identity in the production binary")
+  return identifier
+
+
 def isolated_environment(profile: Path) -> dict[str, str]:
   env = dict(os.environ)
   for variable, directory in (

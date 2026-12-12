@@ -20,7 +20,8 @@ def names(version: str, stage: str) -> set[str]:
 
 
 def document(directory: Path, version: str, commit: str, stage: str) -> dict:
-  if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or not re.fullmatch(r"[a-f0-9]{40}", commit):
+  policy.is_preview(version)
+  if not re.fullmatch(r"[a-f0-9]{40}", commit):
     raise SystemExit("error: custody requires an immutable version/commit")
   files = policy.validate_directory(directory, names(version, stage), internal={TRANSFER}, inspect=False)
   return {"schema": 1, "version": version, "commit": commit, "stage": stage,

@@ -136,8 +136,11 @@ def _collect_native_into(target: str, output_dir: Path, require_signatures: bool
     portable, portable_checksum = package_portable(runtime_path, target, output_dir)
     written.extend((portable, portable_checksum))
 
+  preview = release_policy.is_preview(release_version)
   bundle_root = release_dir / "bundle"
   for bundle_dir, source_suffix, name_template, updater_artifact in BUNDLE_SPECS[platform]:
+    if preview and bundle_dir not in {"nsis", "appimage"}:
+      continue
     source = exactly_one(bundle_root / bundle_dir, source_suffix)
     destination = output_dir / f"tauridium-{release_version}-{name_template.format(arch=arch)}"
     written.extend(
@@ -148,7 +151,7 @@ def _collect_native_into(target: str, output_dir: Path, require_signatures: bool
       )
     )
 
-  if platform == "linux":
+  if platform == "linux" and not preview:
     from aur import payload_name, validate_payload
     source = ROOT / "release/system-packages" / payload_name(release_version, target)
     record = validate_payload(source, release_version, target)
@@ -264,6 +267,8 @@ def signed_updater_state(assets_dir: Path, release_version: str) -> str:
 
 def generate_updater_manifest(assets_dir: Path, output: Path, require_all: bool) -> dict[str, object]:
   release_version = version()
+  if release_policy.is_preview(release_version):
+    raise SystemExit("error: preview releases never produce a stable updater manifest")
   platforms: dict[str, dict[str, str]] = {}
 
   for arch_name, updater_arch in (("x64", "x86_64"), ("arm64", "aarch64")):
@@ -317,6 +322,10 @@ def write_release_notes(output: Path) -> None:
     "include deterministic x64 and ARM64 portable ZIPs for Scoop-compatible installation. "
     "The release also publishes a generated Scoop manifest and SHA-256 metadata.\n"
   )
+  if release_policy.is_preview(release_version):
+    body += ("\nThis preview uses a separate local profile. Install from the existing Scoop bucket with "
+             "`scoop install tauridium-preview`, or use the preview installer or AppImage below. "
+             "Install a newer preview through the same channel when available.\n")
   output.parent.mkdir(parents=True, exist_ok=True)
   output.write_text(body, encoding="utf-8")
 

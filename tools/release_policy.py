@@ -49,6 +49,18 @@ def digest(path: Path) -> str:
   return result.hexdigest()
 
 
+def is_preview(version: str) -> bool:
+  component = r"(?:0|[1-9][0-9]*)"
+  if not re.fullmatch(rf"{component}\.{component}\.{component}(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?", version):
+    raise SystemExit("error: expected a stable or numbered alpha, beta, or rc SemVer release")
+  return "-" in version
+
+
+def scoop_manifest_name(version: str) -> str:
+  channel = "-preview" if is_preview(version) else ""
+  return f"tauridium-{version}-scoop{channel}.json"
+
+
 def target_names(version: str, target: str, signed: bool = False) -> set[str]:
   platform, arch, runtime = TARGETS[target]
   prefix = f"tauridium-{version}"
@@ -56,13 +68,19 @@ def target_names(version: str, target: str, signed: bool = False) -> set[str]:
   if platform == "windows":
     portable = f"{prefix}-windows-{arch}-portable.zip"
     names.update({portable, portable + ".sha256"})
-    bundles = {f"{prefix}-windows-{arch}.msi", f"{prefix}-windows-{arch}-setup.exe"}
+    bundles = {f"{prefix}-windows-{arch}-setup.exe"}
+    if not is_preview(version):
+      bundles.add(f"{prefix}-windows-{arch}.msi")
     names.update(bundles)
     if signed:
       names.update(name + ".sig" for name in bundles)
+      if is_preview(version):
+        names.add(portable + ".sig")
   else:
-    names.update(f"{prefix}-linux-{arch}.{extension}" for extension in ("deb", "rpm", "AppImage"))
-    names.add(f"{prefix}-linux-{arch}-system.zip")
+    names.add(f"{prefix}-linux-{arch}.AppImage")
+    if not is_preview(version):
+      names.update(f"{prefix}-linux-{arch}.{extension}" for extension in ("deb", "rpm"))
+      names.add(f"{prefix}-linux-{arch}-system.zip")
     if signed:
       names.add(f"{prefix}-linux-{arch}.AppImage.sig")
   return names
@@ -77,9 +95,9 @@ def public_names(version: str, *, signed: bool = True, metadata: bool = True) ->
   for target in TARGETS:
     names.update(target_names(version, target, signed))
   if metadata:
-    names.update({"SHA256SUMS", "ARTIFACTS.json", f"tauridium-{version}-scoop.json",
+    names.update({"SHA256SUMS", "ARTIFACTS.json", scoop_manifest_name(version),
                   f"tauridium-{version}-build-inputs.cdx.json"})
-    if signed:
+    if signed and not is_preview(version):
       names.add("latest.json")
   return names
 

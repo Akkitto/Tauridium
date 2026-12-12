@@ -110,8 +110,14 @@ def main() -> int:
   rust_toolchain = read("rust-toolchain.toml")
   version = tauri["version"]
 
-  if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-    fail(f"invalid SemVer release version: {version}")
+  from release_policy import is_preview
+  preview = is_preview(version)
+  expected_identifier = "dev.brani.tauridium.preview" if preview else "dev.brani.tauridium"
+  expected_name = "Tauridium Preview" if preview else "Tauridium"
+  main_window = next((window for window in tauri["app"]["windows"] if window["label"] == "main"), {})
+  if (tauri["identifier"], tauri["productName"], main_window.get("title")) != (
+      expected_identifier, expected_name, expected_name):
+    fail("application identity must match the stable or preview release channel")
   if package.get("version") != version:
     fail("package.json version differs from tauri.conf.json")
   if lock.get("version") != version or lock.get("packages", {}).get("", {}).get("version") != version:
@@ -2001,10 +2007,10 @@ def main() -> int:
     ('os: windows-11-arm', release_workflow),
     ('scoop.generate_release_manifest', read('tools/finalize_release.py')),
     ('scoop.validate_release_manifest', read('tools/finalize_release.py')),
-    ('f"tauridium-{release_version}-scoop.json"', read('tools/finalize_release.py')),
+    ('policy.scoop_manifest_name(release_version)', read('tools/finalize_release.py')),
     ('& $CheckverCommand -App $AutoupdateManifestPath -Update -ThrowError', scoop_smoke),
     ('Scoop autoupdate produced an unexpected portable SHA-256.', scoop_smoke),
-    ('& $ScoopCommand update tauridium', scoop_smoke),
+    ('& $ScoopCommand update $PackageName', scoop_smoke),
     ('$ScoopCurrent = Join-Path $ScoopRoot "apps\\scoop\\current"', scoop_smoke),
     ('Copy-Item -Path (Join-Path $ScoopCore "*") -Destination $ScoopCurrent -Recurse -Force', scoop_smoke),
     ('--build-info-file', scoop_smoke),

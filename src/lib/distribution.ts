@@ -1,6 +1,13 @@
 import type { DistributionInfo } from "./api";
 
-export function managedUpdateText(mode: DistributionInfo["mode"]) {
+export function managedUpdateText(mode: DistributionInfo["mode"], appVersion = "") {
+  if (/-(alpha|beta|rc)\.\d+$/.test(appVersion)) {
+    return {
+      description: "Update Tauridium Preview through Scoop or download the next preview from GitHub Releases.",
+      badge: "Preview channel",
+      status: "Tauridium Preview uses a separate local profile.",
+    };
+  }
   if (mode === "system-package") {
     return {
       description: "This package is updated by your system package manager. Rebuild or upgrade your Tauridium package to update it.",

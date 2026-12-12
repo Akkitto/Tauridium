@@ -38,7 +38,7 @@ class ServiceZoomPatchTests(unittest.TestCase):
       self.read("data/dev.brani.tauridium.metainfo.xml"),
     )
     manifest = self.read("flatpak/dev.brani.tauridium.yml")
-    current = tuple(map(int, json.loads(self.read("package.json"))["version"].split(".")))
+    current = tuple(map(int, json.loads(self.read("package.json"))["version"].split("-", 1)[0].split(".")))
     tags = re.findall(r"^\s*tag: v([0-9]+\.[0-9]+\.[0-9]+)$", manifest, flags=re.MULTILINE)
     self.assertEqual(len(tags), 1)
     self.assertLessEqual(tuple(map(int, tags[0].split("."))), current)

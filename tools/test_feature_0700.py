@@ -92,6 +92,25 @@ class Feature0700Tests(unittest.TestCase):
       self.assertEqual(document["architecture"]["arm64"]["hash"], expected["arm64"])
       self.assertIn(f"/download/v{scoop.version()}/", document["architecture"]["64bit"]["url"])
 
+  def test_preview_manifest_pins_the_separate_shortcut_and_verified_assets(self) -> None:
+    scoop = load_scoop()
+    with tempfile.TemporaryDirectory() as temporary, mock.patch.object(scoop, "version", return_value="1.1.0-rc.12"):
+      root = Path(temporary)
+      runtime = root / "fixture.exe"
+      runtime.write_bytes(b"MZ\x00portable")
+      for target in scoop.WINDOWS_TARGETS:
+        with mock.patch.object(scoop, "inspect_runtime", return_value=SimpleNamespace(target=target)):
+          scoop.package_portable(runtime, target, root)
+      output = root / scoop.scoop_manifest_name(scoop.version())
+      preview = scoop.generate_release_manifest(root, output)
+      self.assertEqual(preview["shortcuts"], [["tauridium.exe", "Tauridium Preview"]])
+      self.assertNotIn("checkver", preview)
+      self.assertNotIn("autoupdate", preview)
+      self.assertTrue(output.name.endswith("-scoop-preview.json"))
+      scoop.validate_release_manifest(output, root)
+      for architecture in preview["architecture"].values():
+        self.assertIn("/download/v1.1.0-rc.12/", architecture["url"])
+
   def test_local_manifest_can_exercise_scoop_checkver_and_autoupdate(self) -> None:
     scoop = load_scoop()
     with tempfile.TemporaryDirectory(prefix="tauridium-scoop-local-") as temp_dir:
@@ -116,7 +135,9 @@ class Feature0700Tests(unittest.TestCase):
       )
       manifest = json.loads(output.read_text(encoding="utf-8"))
       self.assertEqual(manifest["checkver"]["url"], "http://127.0.0.1/version.txt")
-      self.assertEqual(manifest["checkver"]["regex"], r"([\d.]+)")
+      self.assertRegex("1.2.3", manifest["checkver"]["regex"])
+      self.assertRegex("1.2.3-rc.12", manifest["checkver"]["regex"])
+      self.assertNotRegex("1.2.3-rc.12-other", manifest["checkver"]["regex"])
       self.assertIn("$version", manifest["autoupdate"]["architecture"]["64bit"]["url"])
 
   def test_release_collection_makes_portable_assets_mandatory_for_windows(self) -> None:
@@ -146,9 +167,9 @@ class Feature0700Tests(unittest.TestCase):
       "& $CheckverCommand -App $AutoupdateManifestPath -Update -ThrowError",
       "Scoop autoupdate produced an unexpected portable SHA-256.",
       "$PreviousInstallInfo.bucket -ne $BucketName",
-      "& $ScoopCommand update tauridium",
+      "& $ScoopCommand update $PackageName",
       "$InstallInfo.bucket -ne $BucketName",
-      "& $ScoopCommand uninstall tauridium",
+      "& $ScoopCommand uninstall $PackageName",
       "--build-info-file",
       "Scoop did not create the Tauridium Start Menu shortcut.",
       "Tauridium application data did not survive Scoop update.",

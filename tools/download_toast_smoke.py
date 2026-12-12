@@ -10,6 +10,8 @@ import io
 import json
 import os
 from pathlib import Path
+
+from nix_smoke import application_id
 import shutil
 import signal
 import socket
@@ -204,9 +206,16 @@ def main() -> int:
       with tempfile.TemporaryDirectory(prefix="tauridium-download-toast-") as temporary:
         root = Path(temporary)
         (root / "runtime").mkdir(mode=0o700)
+        env = dict(os.environ, HOME=str(root), XDG_DATA_HOME=str(root / "data"), XDG_CONFIG_HOME=str(root / "config"),
+                   XDG_DATA_DIRS=str(root / "data"),
+                   XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"),
+                   XDG_RUNTIME_DIR=str(root / "runtime"),
+                   GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1",
+                   WEBKIT_DISABLE_DMABUF_RENDERER="1")
         destination = root / "private-marker" / "Downloads" / "Reports"
         destination.mkdir(parents=True)
-        data_dir = root / "data/dev.brani.tauridium"
+        app_id = application_id(args.binary, root, env)
+        data_dir = root / "data" / app_id
         data_dir.mkdir(parents=True)
         services = [
           {"id": f"{name}-{index}", "name": f"Fixture {index}", "recipeId": "custom-website", "isEnabled": True,
@@ -221,12 +230,6 @@ def main() -> int:
                                 ("local_profile.json", {"version": 1, "services": services, "workspaces": []}),
                                 ("app_settings.json", settings)):
           (data_dir / filename).write_text(json.dumps(value), encoding="utf-8")
-        env = dict(os.environ, HOME=str(root), XDG_DATA_HOME=str(root / "data"), XDG_CONFIG_HOME=str(root / "config"),
-                   XDG_DATA_DIRS=str(root / "data"),
-                   XDG_CACHE_HOME=str(root / "cache"), XDG_STATE_HOME=str(root / "state"),
-                   XDG_RUNTIME_DIR=str(root / "runtime"),
-                   GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1",
-                   WEBKIT_DISABLE_DMABUF_RENDERER="1")
         with (output / f"{name}.log").open("w", encoding="utf-8") as log:
           command = [str(args.binary.resolve()), "--startup-diagnostics"]
           if mode == "reveal":

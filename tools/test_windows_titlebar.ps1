@@ -5,7 +5,8 @@ Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'windows_download_reveal.ps1')
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'This GUI gate requires a fresh GitHub-hosted Windows CI user profile.' }
 $Binary = (Resolve-Path -LiteralPath $Binary).Path
-$ProfileRoot = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'dev.brani.tauridium'
+$AppConfig = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json
+$ProfileRoot = Join-Path ([Environment]::GetFolderPath('ApplicationData')) $AppConfig.identifier
 if (Test-Path -LiteralPath $ProfileRoot) { throw 'Existing Tauridium data found; refusing to inspect or change it.' }
 if (Get-Process -Name tauridium -ErrorAction SilentlyContinue) { throw 'An existing Tauridium process is running.' }
 $Output = [IO.Path]::GetFullPath($Output)

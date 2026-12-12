@@ -21,7 +21,9 @@ if (-not (Test-Path -LiteralPath $PinnedScoopCommand -PathType Leaf)) {
   throw "Pinned Scoop command was not found: $PinnedScoopCommand"
 }
 
-$Version = (& node.exe -p "require('./src-tauri/tauri.conf.json').version").Trim()
+$Config = Get-Content -LiteralPath (Join-Path $RepoRoot 'src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json
+$Version = [string]$Config.version
+$PackageName = if ($Version.Contains('-')) { 'tauridium-preview' } else { 'tauridium' }
 if ([string]::IsNullOrWhiteSpace($Version)) {
   throw "Unable to resolve Tauridium version."
 }
@@ -33,18 +35,18 @@ $ConfigRoot = Join-Path $RunRoot "config"
 $ScoopConfigRoot = Join-Path $ConfigRoot "scoop"
 $ScoopConfigPath = Join-Path $ScoopConfigRoot "config.json"
 $ServeRoot = Split-Path -Parent $Portable
-$ManifestPath = Join-Path $RunRoot "tauridium.json"
+$ManifestPath = Join-Path $RunRoot "$PackageName.json"
 $AutoupdateManifestPath = Join-Path $RunRoot "tauridium-autoupdate.json"
 $BucketName = "tauridium-ci"
 $BucketRoot = Join-Path $ScoopRoot "buckets\$BucketName"
 $BucketManifestDir = Join-Path $BucketRoot "bucket"
-$BucketManifestPath = Join-Path $BucketManifestDir "tauridium.json"
-$AppSpec = "$BucketName/tauridium"
+$BucketManifestPath = Join-Path $BucketManifestDir "$PackageName.json"
+$AppSpec = "$BucketName/$PackageName"
 $VersionPath = Join-Path $ServeRoot "scoop-version.txt"
 $BuildInfoPath = Join-Path $RunRoot "build-info.json"
-$DataDir = Join-Path $env:APPDATA "dev.brani.tauridium"
+$DataDir = Join-Path $env:APPDATA $Config.identifier
 $PersistenceMarker = Join-Path $DataDir "scoop-ci-persistence.marker"
-$Shortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Scoop Apps\Tauridium.lnk"
+$Shortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Scoop Apps\$($Config.productName).lnk"
 $Server = $null
 $OriginalPath = $env:PATH
 
@@ -156,11 +158,11 @@ try {
   if ($LASTEXITCODE -ne 0) {
     throw "Scoop installation of the simulated previous Tauridium version failed."
   }
-  $PreviousInstalledExe = Join-Path $ScoopRoot "apps\tauridium\$PreviousVersion\tauridium.exe"
+  $PreviousInstalledExe = Join-Path $ScoopRoot "apps\$PackageName\$PreviousVersion\tauridium.exe"
   if (-not (Test-Path -LiteralPath $PreviousInstalledExe -PathType Leaf)) {
     throw "Scoop did not install the simulated previous Tauridium version through the local bucket."
   }
-  $PreviousInstallInfoPath = Join-Path $ScoopRoot "apps\tauridium\$PreviousVersion\install.json"
+  $PreviousInstallInfoPath = Join-Path $ScoopRoot "apps\$PackageName\$PreviousVersion\install.json"
   $PreviousInstallInfo = Get-Content -LiteralPath $PreviousInstallInfoPath -Raw | ConvertFrom-Json
   if ($PreviousInstallInfo.bucket -ne $BucketName) {
     throw "Scoop did not record the expected bucket identity for Tauridium."
@@ -176,20 +178,20 @@ try {
   }
 
   $CurrentManifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $BucketManifestPath -Encoding utf8NoBOM
-  & $ScoopCommand update tauridium
+  & $ScoopCommand update $PackageName
   if ($LASTEXITCODE -ne 0) {
     throw "Scoop update to Tauridium $Version failed."
   }
 
-  $InstalledExe = Join-Path $ScoopRoot "apps\tauridium\current\tauridium.exe"
-  $InstalledVersionExe = Join-Path $ScoopRoot "apps\tauridium\$Version\tauridium.exe"
+  $InstalledExe = Join-Path $ScoopRoot "apps\$PackageName\current\tauridium.exe"
+  $InstalledVersionExe = Join-Path $ScoopRoot "apps\$PackageName\$Version\tauridium.exe"
   if (-not (Test-Path -LiteralPath $InstalledExe -PathType Leaf)) {
     throw "Tauridium executable is missing after Scoop update."
   }
   if (-not (Test-Path -LiteralPath $InstalledVersionExe -PathType Leaf)) {
     throw "Scoop update did not install the current Tauridium version directory."
   }
-  $InstallInfoPath = Join-Path $ScoopRoot "apps\tauridium\$Version\install.json"
+  $InstallInfoPath = Join-Path $ScoopRoot "apps\$PackageName\$Version\install.json"
   $InstallInfo = Get-Content -LiteralPath $InstallInfoPath -Raw | ConvertFrom-Json
   if ($InstallInfo.bucket -ne $BucketName) {
     throw "Scoop update did not retain the expected Tauridium bucket identity."
@@ -213,18 +215,18 @@ try {
     throw "Installed Tauridium build-info probe produced no output file."
   }
   $BuildInfo = Get-Content -LiteralPath $BuildInfoPath -Raw | ConvertFrom-Json
-  if ($BuildInfo.name -ne "Tauridium" -or $BuildInfo.version -ne $Version) {
+  if ($BuildInfo.name -ne "Tauridium" -or $BuildInfo.version -ne $Version -or $BuildInfo.identifier -ne $Config.identifier) {
     throw "Installed portable binary reports unexpected Tauridium identity."
   }
   if ($BuildInfo.buildMode -ne "production" -or $BuildInfo.target -ne $Target) {
     throw "Installed portable binary is not the expected production target."
   }
 
-  & $ScoopCommand uninstall tauridium
+  & $ScoopCommand uninstall $PackageName
   if ($LASTEXITCODE -ne 0) {
     throw "Scoop uninstall failed."
   }
-  if (Test-Path -LiteralPath (Join-Path $ScoopRoot "apps\tauridium\current")) {
+  if (Test-Path -LiteralPath (Join-Path $ScoopRoot "apps\$PackageName\current")) {
     throw "Scoop left Tauridium's current installation behind after uninstall."
   }
   if (-not (Test-Path -LiteralPath $PersistenceMarker -PathType Leaf)) {
@@ -242,7 +244,7 @@ try {
     throw "Tauridium shortcut is missing after Scoop reinstall."
   }
 
-  & $ScoopCommand uninstall tauridium
+  & $ScoopCommand uninstall $PackageName
   if ($LASTEXITCODE -ne 0) {
     throw "Final Scoop uninstall failed."
   }

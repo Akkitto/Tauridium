@@ -3,7 +3,11 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
-const VAULT_SERVICE: &str = "dev.brani.tauridium.account-session";
+const VAULT_SERVICE: &str = if crate::distribution::is_preview() {
+    "dev.brani.tauridium.preview.account-session"
+} else {
+    "dev.brani.tauridium.account-session"
+};
 
 pub(crate) trait Vault {
     fn set(&self, account: &str, secret: &str) -> Result<(), String>;

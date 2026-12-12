@@ -94,7 +94,7 @@
       apps = forAllSystems (system: {
         default = {
           type = "app";
-          program = "${self.packages.${system}.tauridium}/bin/tauridium";
+          program = (pkgsFor system).lib.getExe self.packages.${system}.tauridium;
           meta.description = "Tauridium desktop service hub";
         };
         smoke = {

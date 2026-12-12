@@ -47,6 +47,17 @@ Tagged releases must pass all of these Scoop-specific gates before publication:
 The test uses a pinned Scoop release in GitHub Actions rather than relying on a mutable development
 checkout.
 
+## Preview manifests in the existing bucket
+
+Preview releases publish `tauridium-X.Y.Z-rc.N-scoop-preview.json`. Once the GitHub
+pre-release is public, verify the release manifest, both portable ZIP hashes, and their
+publisher signatures. Copy the generated manifest to
+`bucket/tauridium-preview.json` in [the existing bucket](https://github.com/Akkitto/scoop-bucket-master)
+through its normal review workflow. It pins the reviewed pre-release and its two ZIPs.
+Publish each subsequent preview the same way. Scoop updates installed previews when
+the bucket manifest advances. The bucket's Excavator continues to track stable releases
+for `tauridium`.
+
 ## Official Extras submission
 
 Do not add a `bucket/tauridium.json` file to this repository. The canonical manifest belongs in

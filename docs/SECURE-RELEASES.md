@@ -153,6 +153,23 @@ scan corpora and full-Git recovery checkpoints stay private. Do not upload ignor
 evidence directories recursively. Static scans and signatures cannot prove absence
 of every secret or vulnerability; retain platform runtime and manual UX checks.
 
+### Preview releases
+
+Use numbered SemVer identifiers such as `1.1.0-alpha.1`, `1.1.0-beta.1` and `1.1.0-rc.1`.
+Run `node tools/sync_version.mjs 1.1.0-rc.1`, write the matching changelog section,
+verify the merged release commit and push its annotated `v1.1.0-rc.1` tag.
+Run `just release` on the clean checkout to exercise the local release path.
+The tag runs the same protected verification, signing and publication process. GitHub
+publishes the result as a pre-release, without a `latest.json` updater feed.
+
+The preview produces separate Windows portable/Scoop and NSIS packages, Linux
+AppImages, and the pinned Nix source build. MSI, WinGet, Chocolatey, Arch and Flatpak
+continue on the stable track. The preview Scoop manifest is promoted through
+[the bucket process](../packaging/scoop/README.md) after publication.
+
+For the stable release, synchronize the plain version, such as `1.1.0`. This restores
+the stable package identity and includes the ordinary stable updater feed.
+
 ### Recurring owner review
 
 - Daily: monitor the security workflow's fresh npm/RustSec results and actual

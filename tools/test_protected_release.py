@@ -19,6 +19,7 @@ class DraftReleaseApi:
 
   def __init__(self, release):
     self.release = copy.deepcopy(release)
+    self.tag = self.release["tag_name"]
     self.final_release = None
     self.after_listings = None
     self.created = False
@@ -58,7 +59,7 @@ class DraftReleaseApi:
       assets = self.current()["assets"]
       return json.dumps([assets[:1], assets[1:]])
     if arguments == ("api", "--method", "PATCH", f"repos/{self.repository}/releases/{self.identifier}",
-                     "-F", "draft=false", "-f", "make_latest=true"):
+                     "-F", "draft=false", "-f", "make_latest=false" if self.release["prerelease"] else "make_latest=true"):
       self.promoted = True
       return json.dumps(self.current())
     raise AssertionError(f"Unexpected GitHub operation: {arguments}")
@@ -68,7 +69,7 @@ class ProtectedReleaseTests(unittest.TestCase):
   def setUp(self):
     self.snapshot = {"files": [{"name": "example.zip", "bytes": 10, "sha256": "a" * 64},
                                 {"name": "release-notes.md", "bytes": 20, "sha256": "b" * 64}]}
-    self.release = {"id": 417, "draft": True, "tag_name": "v9.9.9", "assets": [
+    self.release = {"id": 417, "draft": True, "prerelease": False, "tag_name": "v9.9.9", "assets": [
         {"name": "example.zip", "size": 10, "digest": "sha256:" + "a" * 64, "state": "uploaded"}]}
 
   def test_exact_remote_inventory_requires_hashes_sizes_and_uploaded_state(self):
@@ -110,7 +111,7 @@ class ProtectedReleaseTests(unittest.TestCase):
           mock.patch.object(publisher, "api", side_effect=github.get),
           mock.patch.object(publisher, "gh", side_effect=github.gh),
           contextlib.redirect_stdout(io.StringIO()) as output):
-      publisher.publish(Path("synthetic"), "9.9.9", "a" * 40, "c" * 64, "Akkitto/Tauridium")
+      publisher.publish(Path("synthetic"), github.tag.removeprefix("v"), "a" * 40, "c" * 64, "Akkitto/Tauridium")
     return output.getvalue()
 
   def test_draft_discovery_and_promotion_use_same_numeric_identity(self):
@@ -122,6 +123,21 @@ class ProtectedReleaseTests(unittest.TestCase):
     self.assertEqual(github.get_paths[1:], ["repos/Akkitto/Tauridium/releases/417"] * 2)
     creation = next(call for call in github.calls if call[:2] == ("release", "create"))
     self.assertEqual(creation[creation.index("--target") + 1], "a" * 40)
+
+  def test_preview_remains_a_prerelease_and_never_becomes_latest(self):
+    github = DraftReleaseApi({**self.release, "tag_name": "v9.9.9-rc.1", "prerelease": True})
+    self.assertIn("9.9.9-rc.1", self.run_publisher(github))
+    creation = next(call for call in github.calls if call[:2] == ("release", "create"))
+    self.assertIn("--prerelease", creation)
+    promotion = next(call for call in github.calls if call[:3] == ("api", "--method", "PATCH"))
+    self.assertIn("make_latest=false", promotion)
+
+  def test_draft_with_wrong_release_channel_is_never_promoted(self):
+    github = DraftReleaseApi(self.release)
+    github.release["prerelease"] = True
+    with self.assertRaisesRegex(SystemExit, "private draft"):
+      self.run_publisher(github)
+    self.assertFalse(github.promoted)
 
   def test_missing_or_duplicate_created_drafts_are_never_promoted(self):
     for listings in ([], [[{"id": 417, "tag_name": "v9.9.9"}, {"id": 418, "tag_name": "v9.9.9"}]]):
@@ -182,7 +198,7 @@ class ProtectedReleaseTests(unittest.TestCase):
       with self.subTest(draft=draft):
         github = DraftReleaseApi(self.release)
         github.final_release = {**self.release, "draft": draft}
-        with self.assertRaisesRegex(SystemExit, "promotion did not complete"):
+        with self.assertRaisesRegex(SystemExit, "promotion did not preserve"):
           self.run_publisher(github)
 
   def test_release_environments_require_existing_review_and_custom_tag_restrictions(self):

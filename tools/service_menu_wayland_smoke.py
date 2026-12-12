@@ -23,7 +23,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from nix_smoke import isolated_environment
+from nix_smoke import application_id, isolated_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 WIDTH, HEIGHT = 1280, 960
@@ -358,7 +358,8 @@ catch(error){if(/not permitted|not authorized|restricted|not allowed|denied/i.te
                 root = Path(temporary)
                 display = NativeDisplay(root, case_output, helper)
                 try:
-                    data = root / "data/dev.brani.tauridium"
+                    app_id = application_id(binary, root, display.env)
+                    data = root / "data" / app_id
                     data.mkdir(parents=True)
                     downloads = root / "Downloads/Reports"
                     downloads.mkdir(parents=True)

@@ -26,7 +26,7 @@ import time
 import wave
 
 from linux_audio import REQUIRED_FACTORIES, validate_appdir
-from nix_smoke import isolated_environment
+from nix_smoke import application_id, isolated_environment
 from tauri_build import build_environment
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -306,19 +306,6 @@ def run(image: Path, output: Path, *, system_package: bool = False) -> dict:
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f'http://127.0.0.1:{server.server_port}/'
-    data = profile / 'data/dev.brani.tauridium'
-    data.mkdir(parents=True)
-    for name, value in {
-      'session.json': {'mode': 'local', 'version': 1},
-      'local_profile.json': {'version': 1, 'services': [{'id': 'audio-probe', 'recipeId': 'audio-probe',
-        'name': 'Synthetic audio', 'isLocalRecipe': True, 'isEnabled': True, 'customUrl': url}], 'workspaces': []},
-      'app_settings.json': {'fetchMissingServiceIcons': False, 'preloadServices': False, 'closeToSystemTray': False},
-    }.items():
-      (data / name).write_text(json.dumps(value), encoding='utf-8')
-    recipe = profile / 'config/dev.brani.tauridium/recipes/audio-probe'
-    recipe.mkdir(parents=True)
-    (recipe / 'package.json').write_text(json.dumps({'id': 'audio-probe', 'name': 'Synthetic audio',
-      'version': '1.0.0', 'config': {'serviceURL': url, 'hasCustomUrl': True}}), encoding='utf-8')
     application_env = dict(environment)
     for name in list(application_env):
       if name.startswith('GST_') or name in ('LD_LIBRARY_PATH', 'LD_PRELOAD', 'LD_AUDIT', 'GTK_PATH',
@@ -328,6 +315,20 @@ def run(image: Path, output: Path, *, system_package: bool = False) -> dict:
     if not system_package:
       application_env.update(APPDIR=str(appdir), APPIMAGE=str(image))
       producer_media_diagnostics(appdir, profile, application_env, ogg)
+    app_id = application_id(runner, profile, application_env)
+    data = profile / 'data' / app_id
+    data.mkdir(parents=True)
+    for name, value in {
+      'session.json': {'mode': 'local', 'version': 1},
+      'local_profile.json': {'version': 1, 'services': [{'id': 'audio-probe', 'recipeId': 'audio-probe',
+        'name': 'Synthetic audio', 'isLocalRecipe': True, 'isEnabled': True, 'customUrl': url}], 'workspaces': []},
+      'app_settings.json': {'fetchMissingServiceIcons': False, 'preloadServices': False, 'closeToSystemTray': False},
+    }.items():
+      (data / name).write_text(json.dumps(value), encoding='utf-8')
+    recipe = profile / 'config' / app_id / 'recipes/audio-probe'
+    recipe.mkdir(parents=True)
+    (recipe / 'package.json').write_text(json.dumps({'id': 'audio-probe', 'name': 'Synthetic audio',
+      'version': '1.0.0', 'config': {'serviceURL': url, 'hasCustomUrl': True}}), encoding='utf-8')
     try:
       with (output / 'pulse.log').open('w', encoding='utf-8') as pulse_log, (output / 'application.log').open('w', encoding='utf-8') as app_log:
         pulse = subprocess.Popen(['pulseaudio', '-n', '--daemonize=no', '--use-pid-file=no',

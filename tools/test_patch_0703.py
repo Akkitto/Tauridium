@@ -19,7 +19,7 @@ class Patch0703Tests(unittest.TestCase):
   def test_fresh_update_state_exists_before_any_scoop_app_command(self) -> None:
     config = SMOKE.index('last_update = [System.DateTime]::Now.ToString("o")')
     install = SMOKE.index('& $ScoopCommand install $AppSpec')
-    update = SMOKE.index('& $ScoopCommand update tauridium')
+    update = SMOKE.index('& $ScoopCommand update $PackageName')
     self.assertLess(config, install)
     self.assertLess(config, update)
 

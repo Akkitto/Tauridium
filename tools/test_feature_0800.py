@@ -110,6 +110,10 @@ class FlatpakReleaseTests(unittest.TestCase):
     self.assertIn("<project_license>MIT</project_license>", meta)
     self.assertIn('<launchable type="desktop-id">dev.brani.tauridium.desktop</launchable>', meta)
     current = json.loads(self.read("package.json"))["version"]
+    from release_policy import is_preview
+    if is_preview(current):
+      manifest = self.read("flatpak/dev.brani.tauridium.yml")
+      current = re.search(r"(?m)^        tag: v([0-9]+\.[0-9]+\.[0-9]+)$", manifest)[1]
     self.assertIn(
       f"https://raw.githubusercontent.com/Akkitto/Tauridium/v{current}/"
       "data/screenshots/tauridium-0.8.0-main.png",

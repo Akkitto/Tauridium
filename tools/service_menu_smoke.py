@@ -17,7 +17,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from nix_smoke import isolated_environment
+from nix_smoke import application_id, isolated_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 TITLE = "Tauridium service menu regression"
@@ -125,7 +125,8 @@ def main() -> int:
       with tempfile.TemporaryDirectory(prefix='tauridium-menu-ui-') as temporary:
         root = Path(temporary); env = isolated_environment(root)
         env.update(GDK_BACKEND='x11', GDK_SCALE='1', GDK_DPI_SCALE='1', LIBGL_ALWAYS_SOFTWARE='1', WEBKIT_DISABLE_DMABUF_RENDERER='1')
-        data = root / 'data/dev.brani.tauridium'; data.mkdir(parents=True)
+        app_id = application_id(args.binary, root, env)
+        data = root / "data" / app_id; data.mkdir(parents=True)
         services = [{'id': key, 'name': name, 'recipeId': 'custom-website', 'isEnabled': True, 'isLocalRecipe': True,
                      'order': index, 'customUrl': f'http://127.0.0.1:{server.server_port}/{key}'}
                     for index, (key, name) in enumerate([('alpha', 'Alpha fixture'), ('beta', 'Beta fixture')])]

@@ -68,6 +68,7 @@ def publish(directory: Path, release_version: str, commit: str, expected: str, r
   if repository != "Akkitto/Tauridium":
     raise SystemExit("error: publisher is restricted to the reviewed upstream repository")
   snapshot = release_snapshot.verify(directory, release_version, commit, "final", expected)
+  preview = policy.is_preview(release_version)
   tag = "v" + release_version
   remote = api(f"repos/{repository}/git/ref/tags/{tag}")["object"]
   for _ in range(8):
@@ -81,17 +82,17 @@ def publish(directory: Path, release_version: str, commit: str, expected: str, r
   files = [str(directory / name) for name in sorted(policy.public_names(release_version))]
   gh("release", "create", tag, *files, "--repo", repository, "--verify-tag", "--draft",
      "--target", commit, "--title", f"Tauridium {release_version}",
-     "--notes-file", str(directory / "release-notes.md"))
+     "--notes-file", str(directory / "release-notes.md"), *(["--prerelease"] if preview else []))
   staged = remote_release(repository, tag)
-  if staged.get("draft") is not True or staged["tag_name"] != tag:
+  if staged.get("draft") is not True or staged.get("prerelease") is not preview:
     raise SystemExit("error: expected a private draft before promotion")
   verify_remote_assets(staged, snapshot)
   gh("api", "--method", "PATCH", f"repos/{repository}/releases/{staged['id']}",
-     "-F", "draft=false", "-f", "make_latest=true")
+     "-F", "draft=false", "-f", "make_latest=false" if preview else "make_latest=true")
   final = remote_release(repository, tag, identifier=staged["id"])
   verify_remote_assets(final, snapshot)
-  if final.get("draft") is not False:
-    raise SystemExit("error: draft promotion did not complete")
+  if final.get("draft") is not False or final.get("prerelease") is not preview:
+    raise SystemExit("error: draft promotion did not preserve the verified release channel")
   print(f"Published verified Tauridium {release_version}; {len(files)} exact assets")
 
 
