@@ -71,7 +71,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   cargoHash = "sha256-VsJaYY4Zoa+718+NbC/cpmnCCKDOCKKf6ktLlSotQZI=";
   npmDeps = fetchNpmDeps {
     inherit (finalAttrs) src;
-    hash = "sha256-kugcvD1YvrDdKVyN1xU8eHdab88VijxhsPlOzYxty58=";
+    hash = "sha256-Esc74pIhsrX1ejpSNEx9LOdKegKMeUFTztmjpv0Z3ps=";
   };
   npmRoot = ".";
   env.npm_config_ignore_scripts = "true";
