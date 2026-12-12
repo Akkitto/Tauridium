@@ -112,8 +112,12 @@ class FlatpakReleaseTests(unittest.TestCase):
     current = json.loads(self.read("package.json"))["version"]
     from release_policy import is_preview
     if is_preview(current):
-      manifest = self.read("flatpak/dev.brani.tauridium.yml")
-      current = re.search(r"(?m)^        tag: v([0-9]+\.[0-9]+\.[0-9]+)$", manifest)[1]
+      from xml.etree import ElementTree
+      stable_release = ElementTree.fromstring(meta).find("./releases/release")
+      self.assertIsNotNone(stable_release)
+      current = stable_release.attrib["version"]
+      self.assertFalse(is_preview(current))
+      self.assertIn(f"## [{current}] - ", self.read("CHANGELOG.md"))
     self.assertIn(
       f"https://raw.githubusercontent.com/Akkitto/Tauridium/v{current}/"
       "data/screenshots/tauridium-0.8.0-main.png",
