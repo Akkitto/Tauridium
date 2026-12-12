@@ -157,7 +157,7 @@ of every secret or vulnerability; retain platform runtime and manual UX checks.
 
 Use numbered SemVer identifiers such as `1.1.0-alpha.1`, `1.1.0-beta.1` and `1.1.0-rc.1`.
 Run `node tools/sync_version.mjs 1.1.0-rc.1`, write the matching changelog section,
-refresh the measured Nix npm dependency hash and review the application lock's audit fingerprint,
+measure the Nix Cargo and npm dependency hashes and review the application lock's audit fingerprint,
 verify the merged release commit and push its annotated `v1.1.0-rc.1` tag.
 Run `just release` on the clean checkout to exercise the local release path.
 The tag runs the same protected verification, signing and publication process. GitHub
