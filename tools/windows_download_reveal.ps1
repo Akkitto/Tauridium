@@ -41,18 +41,18 @@ function Open-Recent-Downloads([switch]$FromSidebar) {
 
 function Set-Downloads-Sidebar([bool]$Enabled) {
   Open-Advanced
-  $Label='Show Downloads in sidebar'
+  $SettingName='Show Downloads in sidebar'
   $CheckBox=[Windows.Automation.ControlType]::CheckBox
   $Pattern=[Windows.Automation.TogglePattern]::Pattern
   $Before=if ($Enabled) { [Windows.Automation.ToggleState]::Off } else { [Windows.Automation.ToggleState]::On }
   Wait-For {
-    $Control=Find-Control $Label $CheckBox
+    $Control=Find-Control $SettingName $CheckBox
     $Control -and $Control.Current.IsEnabled -and $Control.GetCurrentPattern($Pattern).Current.ToggleState -eq $Before
   } 'current Downloads sidebar setting in Advanced'
   # Focus the real checkbox in the scrollable Advanced pane. Settings search
   # has its own coverage and is not required to reach this switch.
-  (Find-Control $Label $CheckBox).SetFocus()
-  Wait-For { Test-ControlFocus (Find-Control $Label $CheckBox) } 'focused Downloads sidebar setting'
+  (Find-Control $SettingName $CheckBox).SetFocus()
+  Wait-For { Test-ControlFocus (Find-Control $SettingName $CheckBox) } 'focused Downloads sidebar setting'
   [ChromeNative]::ToggleSettingsCheckbox($script:Window)
   Wait-For {
     $Choice=(Read-Settings).PSObject.Properties['showDownloadsInSidebar']
