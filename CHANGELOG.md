@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.0-rc.3] - 2026-12-13
+
+- Open Downloads from the Navigate menu by default so the service list uses the full sidebar.
+- Restore the previous Downloads button with the app-wide toggle in Settings → Advanced → Downloads.
+
 ## [1.1.0-rc.2] - 2026-12-13
 
 ### Added
