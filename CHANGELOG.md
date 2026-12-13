@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.1.0-rc.1] - 2026-12-12
+## [1.1.0-rc.2] - 2026-12-13
 
 ### Added
 
@@ -23,6 +23,10 @@
 
 - Honor service URL overrides on official recipes and preserve custom and legacy recipe behavior.
 - Update the app and verified builder to serde_json 1.0.157 and refresh the locked packaging inputs.
+
+## [1.1.0-rc.1] - 2026-12-12
+
+Reserved tag. GitHub skipped packaging and publication.
 
 ## [1.0.14] - 2026-11-22
 

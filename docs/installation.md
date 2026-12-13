@@ -34,8 +34,8 @@ from the matching [GitHub pre-release](https://github.com/Akkitto/Tauridium/rele
 On Nix, select an exact preview tag. For example:
 
 ```sh
-nix run github:Akkitto/Tauridium/v1.1.0-rc.1
-nix profile install github:Akkitto/Tauridium/v1.1.0-rc.1
+nix run github:Akkitto/Tauridium/v1.1.0-rc.2
+nix profile install github:Akkitto/Tauridium/v1.1.0-rc.2
 ```
 
 The installed Nix launcher is `tauridium-preview`. To test with an existing configuration,
