@@ -7,6 +7,7 @@ from frontend_source import read_frontend_source
 from rust_sources import read_orchestration_sources
 
 import importlib.util
+import re
 import subprocess
 import tempfile
 import unittest
@@ -110,6 +111,28 @@ class ReleaseWorkflowTests(unittest.TestCase):
     ):
       self.assertIn(marker, justfile)
 
+
+  def test_preview_keeps_the_release_dependency_chain_runnable(self) -> None:
+    workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    parts = re.split(r"\n  ([a-z-]+):\n", workflow)
+    jobs = dict(zip(parts[1::2], parts[2::2], strict=True))
+    for job in ("chocolatey", "security", "nix", "arch", "gate", "handoff", "build",
+                "scoop", "arch-binary", "verify", "sign", "finalize", "publish"):
+      with self.subTest(job=job):
+        # Skipping an ancestor job also skips descendants with implicit success().
+        self.assertNotRegex(jobs[job], r"(?m)^    if:")
+    self.assertIn("Preview inventory excludes the Arch binary package", jobs["arch-binary"])
+    stable_steps = re.findall(r"^      - (?:uses:|name: Prepare|name: Verify)[^\n]*\n([^\n]*)",
+                              jobs["arch-binary"], re.M)
+    self.assertEqual(len(stable_steps), 5)
+    for step in stable_steps:
+      self.assertIn("!contains(github.ref_name, '-')", step)
+    completion = jobs["completion"]
+    self.assertIn("needs: publish", completion)
+    self.assertIn("if: ${{ !cancelled() }}", completion)
+    self.assertIn("PUBLICATION_RESULT: ${{ needs.publish.result }}", completion)
+    self.assertIn('if [ "$PUBLICATION_RESULT" != success ]; then', completion)
+    self.assertIn("exit 1", completion)
 
   def test_ci_and_tagged_release_enforce_locked_full_quality_gates(self) -> None:
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
