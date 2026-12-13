@@ -19,10 +19,36 @@ function Click-Download-Reveal([string]$ButtonName = 'Show in folder') {
   [ChromeNative]::ClickPoint($script:Window,$Click.Point.X,$Click.Point.Y,$false)
 }
 
-function Open-Recent-Downloads {
+function Open-Recent-Downloads([switch]$FromSidebar) {
   Activate-Tauridium
-  Invoke-Control 'Recent downloads'
+  if ($FromSidebar) {
+    Invoke-Control 'Recent downloads'
+  } else {
+    Check ($null -eq (Find-Control 'Recent downloads' ([Windows.Automation.ControlType]::Button))) 'Navigate placement leaves the sidebar without a Downloads button'
+    Invoke-Control 'Navigate' ([Windows.Automation.ControlType]::MenuItem)
+    Wait-For { [ChromeNative]::HasPopup($script:Child.Id) } 'native Navigate menu'
+    [Windows.Forms.SendKeys]::SendWait('{END}{ENTER}')
+  }
   Wait-For { $null -ne (Find-Control 'Close recent downloads' ([Windows.Automation.ControlType]::Button)) } 'recent downloads panel'
+}
+
+function Set-Downloads-Sidebar([bool]$Enabled) {
+  Open-Advanced
+  $Label='Show Downloads in sidebar'
+  Search-Settings-For $Label
+  $CheckBox=[Windows.Automation.ControlType]::CheckBox
+  Wait-For {
+    $Control=Find-Control $Label $CheckBox
+    $Control -and -not $Control.Current.IsOffscreen
+  } 'Downloads sidebar setting in Advanced'
+  (Find-Control $Label $CheckBox).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+  Wait-For {
+    $Choice=(Read-Settings).PSObject.Properties['showDownloadsInSidebar']
+    $Choice -and $Choice.Value -eq $Enabled
+  } 'saved Downloads sidebar choice'
+  Wait-For {
+    ($null -ne (Find-Control 'Recent downloads' ([Windows.Automation.ControlType]::Button))) -eq $Enabled
+  } 'live Downloads button placement'
 }
 
 function Set-Download-Retention([bool]$Enabled) {
@@ -164,6 +190,7 @@ function Test-Download-Reveal {
     Invoke-Control 'Clear list'
     Wait-For { $null -ne (Find-Control 'No recent downloads.') } 'cleared recent download list'
     Check ([IO.File]::ReadAllText($Moved) -ceq $Payload) 'clearing recent downloads preserves files'
+    Set-Downloads-Sidebar $true
     Stop-Tauridium
 
     $Config=Read-Settings
@@ -171,12 +198,12 @@ function Test-Download-Reveal {
     [IO.File]::WriteAllText($Settings,($Config | ConvertTo-Json -Depth 12),$Utf8)
     Start-Tauridium
     Wait-For { $null -ne (Find-Control 'Download selection fixture file' ([Windows.Automation.ControlType]::Hyperlink)) } 'ready download fixture after restart'
-    Open-Recent-Downloads
+    Open-Recent-Downloads -FromSidebar
     Wait-For { $null -ne (Find-Control 'No recent downloads.') } 'recent downloads are empty after restart'
     Invoke-Control 'Close recent downloads'
     Invoke-Control 'Download selection fixture file' ([Windows.Automation.ControlType]::Hyperlink)
     Wait-For { Test-Path -LiteralPath $Expected -PathType Leaf } 'real download with completion toasts disabled'
-    Open-Recent-Downloads
+    Open-Recent-Downloads -FromSidebar
     Wait-For { $null -ne (Find-Control $HistoryButton ([Windows.Automation.ControlType]::Button)) } 'recent download is listed with completion toasts disabled'
     Check ($null -eq (Find-Control 'Dismiss download notification')) 'recent downloads do not enable completion toasts'
     $HistoryFile=Join-Path $ProfileRoot 'recent-downloads-local.json'
@@ -186,7 +213,7 @@ function Test-Download-Reveal {
     Stop-Tauridium
 
     Start-Tauridium
-    Open-Recent-Downloads
+    Open-Recent-Downloads -FromSidebar
     Wait-For { $null -ne (Find-Control 'Earlier sessions (1)') } 'earlier download group after restart'
     $EarlierButton=Find-Control $HistoryButton ([Windows.Automation.ControlType]::Button)
     Check ($null -eq $EarlierButton -or $EarlierButton.Current.IsOffscreen) 'older downloads are collapsed on opening the list'
@@ -199,6 +226,9 @@ function Test-Download-Reveal {
     Wait-For { $null -ne (Find-Control 'No recent downloads.') } 'earlier download erased after opting out'
     Check (-not (Test-Path -LiteralPath $HistoryFile)) 'opting out removes the saved history'
     Check ([IO.File]::ReadAllText($Expected) -ceq $Payload) 'opting out preserves files'
+    Set-Downloads-Sidebar $false
+    Open-Recent-Downloads
+    Check $true 'Downloads returns to Navigate immediately after disabling the sidebar button'
     Stop-Tauridium
   } finally {
     try {

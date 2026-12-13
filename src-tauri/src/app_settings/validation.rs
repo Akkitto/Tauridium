@@ -126,6 +126,7 @@ pub(crate) fn default_app_settings_value() -> Value {
     );
     settings.insert("downloadDirectory".into(), "".into());
     settings.insert("askEachDownload".into(), false.into());
+    settings.insert("showDownloadsInSidebar".into(), false.into());
     settings.insert("downloadToasts".into(), false.into());
     settings.insert("downloadToastLocation".into(), "none".into());
     settings.insert("downloadToastParentLevels".into(), 2.into());
@@ -321,6 +322,7 @@ pub(crate) fn validate_app_settings_value(settings: &Value) -> Result<(), String
         "reloadToasts",
         "prettyServiceContextMenu",
         "askEachDownload",
+        "showDownloadsInSidebar",
         "sidebarServiceDragReorder",
         "captureServiceShortcuts",
         "customUrlTemplatesEnabled",

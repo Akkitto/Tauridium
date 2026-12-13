@@ -48,6 +48,16 @@
     { value: "performance", label: "Performance", hint: "Fastest mode with the least background work. You may miss incoming calls, message alerts, and other notifications." },
   ] as const;
   const pollIntervals = [0, 2, 4, 8, 15, 30, 60];
+  let savingDownloadsPlacement = $state(false);
+  async function saveDownloadsPlacement(key: keyof AppSettings, value: unknown) {
+    savingDownloadsPlacement = true;
+    try {
+      await saveAppSetting(key, value);
+    } finally {
+      savingDownloadsPlacement = false;
+    }
+  }
+
   let previewMode = $state<number | null>(null);
   let performanceBusy = $state(false);
   let pendingMode: AppSettings["performanceMode"] | null = null;
@@ -218,6 +228,14 @@
               <section class="settings-section" aria-labelledby="settings-advanced-downloads">
                 <div class="section-heading"><h3 id="settings-advanced-downloads">Downloads</h3><p>Choose where websites save downloads. Tauridium preserves the filename suggested by the website or server, including attachment names and extensions.</p></div>
                 <div class="settings-list">
+                  <SettingsToggle
+                    label={"Show Downloads in sidebar"}
+                    description={"Put the Downloads button below the service list. When off, open Downloads from the Navigate menu."}
+                    settingKey={"showDownloadsInSidebar"}
+                    checked={appSettings.showDownloadsInSidebar}
+                    disabled={savingDownloadsPlacement}
+                    onsave={saveDownloadsPlacement}
+                  />
                   {#if distributionInfo.downloadsRequireDestination}
                     <div class="setting-card info-card">
                       <div class="setting-copy"><span class="setting-label">Portal-selected destination</span><span class="setting-description">Flatpak asks where to save every download through the desktop file portal. Tauridium does not receive broad access to your home directory or Downloads folder.</span></div>

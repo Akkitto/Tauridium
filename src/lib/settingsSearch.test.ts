@@ -39,6 +39,7 @@ describe("Settings search", () => {
     expect(ids("download directory", flatpak)).not.toContain("downloadDirectory");
     expect(ids("download destination", flatpak)).toContain("portalDownloads");
     expect(ids("ask where save", flatpak)).not.toContain("askEachDownload");
+    expect(ids("Show Downloads in sidebar", flatpak)[0]).toBe("showDownloadsInSidebar");
   });
   it("does not interpret regex, markup or object-property names as code", () => {
     expect(ids("__proto__")).toEqual([]);

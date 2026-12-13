@@ -21,6 +21,19 @@ fn unified_title_bar_defaults_migrate_and_preserve_the_classic_opt_out() {
     }
 }
 #[test]
+fn downloads_sidebar_button_is_opt_in_for_new_and_existing_settings() {
+    assert_eq!(
+        default_app_settings_value()["showDownloadsInSidebar"],
+        false
+    );
+    let migrated = merge_app_settings_value(&json!({"theme": "dark"})).unwrap();
+    assert_eq!(migrated["showDownloadsInSidebar"], false);
+    let opted_in = merge_app_settings_value(&json!({"showDownloadsInSidebar": true})).unwrap();
+    assert_eq!(opted_in["showDownloadsInSidebar"], true);
+    assert!(merge_app_settings_value(&json!({"showDownloadsInSidebar": "true"})).is_err());
+}
+
+#[test]
 fn patch_0901_download_toast_defaults_migrate_without_enabling_notifications() {
     let defaults = default_app_settings_value();
     assert_eq!(defaults["downloadToasts"], false);

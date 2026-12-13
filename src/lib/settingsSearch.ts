@@ -110,6 +110,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   setting("prettyServiceContextMenu", "advanced", "Use original service context menu", "Choose Tauridium's styled right-click menu or the native system menu."),
   setting("sidebarServiceDragReorder", "advanced", "Drag to reorder services", "Rearrange services directly in the sidebar.", { keywords: "drag drop ordering" }),
   setting("captureServiceShortcuts", "advanced", "Capture Tauridium shortcuts inside services", "Choose keyboard shortcut priority while a website has focus."),
+  setting("showDownloadsInSidebar", "advanced", "Show Downloads in sidebar", "Move the Downloads button between the Navigate menu and the service sidebar.", { keywords: "navigation recent downloads history button placement" }),
   setting("downloadDirectory", "advanced", "Default download directory", "Choose where websites save downloaded files.", { only: "direct-downloads", keywords: "folder destination location attachments" }),
   setting("askEachDownload", "advanced", "Ask where to save each download", "Use a Save dialog for each downloaded file.", { only: "direct-downloads", keywords: "destination prompt attachments" }),
   setting("portalDownloads", "advanced", "Portal-selected download destination", "Choose each download's file and folder through the desktop portal.", { only: "portal-downloads", target: "settings-advanced-downloads", keywords: "save directory attachments" }),

@@ -439,6 +439,7 @@ export interface AppSettings {
   downloadDirectory: string;
   askEachDownload: boolean;
   serviceDownloadSettings: Record<string, DownloadPreferenceOverride>;
+  showDownloadsInSidebar: boolean;
   downloadToasts: boolean;
   downloadToastLocation: "none" | "directory" | "full" | "partial";
   downloadToastParentLevels: number;

@@ -531,6 +531,17 @@ fn build_native_application_menu(
         ],
     )?;
 
+    if settings
+        .get("showDownloadsInSidebar")
+        .and_then(Value::as_bool)
+        != Some(true)
+    {
+        navigate.append_items(&[
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "open-downloads", "Downloads", signed_in, None::<&str>)?,
+        ])?;
+    }
+
     let mut service_items: Vec<MenuItem<Wry>> = Vec::new();
     if services.is_empty() {
         service_items.push(MenuItem::with_id(
@@ -2773,6 +2784,14 @@ fn main() {
                             hide_service_webviews(app, &state);
                             show_main(app);
                             let _ = app.emit("open-settings", ());
+                        }
+                        "open-downloads" => {
+                            show_main(app);
+                            let _ = app.emit_to(
+                                tauri::EventTarget::webview("main"),
+                                "open-downloads",
+                                (),
+                            );
                         }
                         "open-add-service" => {
                             let state = app.state::<AppState>();
