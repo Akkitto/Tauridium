@@ -26,8 +26,22 @@ function Open-Recent-Downloads([switch]$FromSidebar) {
   } else {
     Check ($null -eq (Find-Control 'Recent downloads' ([Windows.Automation.ControlType]::Button))) 'Navigate placement leaves the sidebar without a Downloads button'
     Invoke-Control 'Navigate' ([Windows.Automation.ControlType]::MenuItem)
-    Wait-For { [ChromeNative]::HasPopup($script:Child.Id) } 'native Navigate menu'
-    [Windows.Forms.SendKeys]::SendWait('{END}{ENTER}')
+    $Selection=@{ Action=$null }
+    Wait-For {
+      # Win32 popups are separate desktop windows. Target the enabled menu
+      # item in this process without depending on focus or keyboard ordering.
+      $Popup=[ChromeNative]::PopupWindow($script:Child.Id)
+      if ($Popup -eq [IntPtr]::Zero) { return $false }
+      try {
+        $Menu=[Windows.Automation.AutomationElement]::FromHandle($Popup)
+        $Item=Find-Control 'Downloads' ([Windows.Automation.ControlType]::MenuItem) $Menu
+        if ($null -eq $Item -or -not $Item.Current.IsEnabled -or $Item.Current.IsOffscreen) { return $false }
+        $Selection.Action=$Item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+        return $true
+      } catch [Windows.Automation.ElementNotAvailableException] { return $false }
+    } 'enabled Downloads item in the native Navigate menu'
+    $Selection.Action.Invoke()
+    Wait-For { -not [ChromeNative]::HasPopup($script:Child.Id) } 'dismissed native Navigate menu'
   }
   Wait-For { $null -ne (Find-Control 'Close recent downloads' ([Windows.Automation.ControlType]::Button)) } 'recent downloads panel'
 }

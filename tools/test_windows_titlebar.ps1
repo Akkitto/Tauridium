@@ -272,12 +272,14 @@ public static class ChromeNative {
     Input down=new Input(), up=new Input(); down.Data.Mouse.Flags=right?8u:2u; up.Data.Mouse.Flags=right?16u:4u;
     if (SendInput(2,new Input[]{down,up},Marshal.SizeOf(typeof(Input)))!=2) throw new InvalidOperationException("Test pointer input was blocked.");
   }
-  public static bool HasPopup(int pid) {
+  public static IntPtr PopupWindow(int pid) {
     IntPtr h=IntPtr.Zero;
     while ((h=FindWindowEx(IntPtr.Zero,h,"#32768",null)) != IntPtr.Zero) {
-      uint owner; GetWindowThreadProcessId(h,out owner); if (owner==(uint)pid) return true;
-    } return false;
+      uint owner; GetWindowThreadProcessId(h,out owner);
+      if (owner==(uint)pid && IsWindowVisible(h)) return h;
+    } return IntPtr.Zero;
   }
+  public static bool HasPopup(int pid) { return PopupWindow(pid)!=IntPtr.Zero; }
 }
 '@
 $script:Child = $null
@@ -362,13 +364,13 @@ function Check([bool]$Passed, [string]$Label) {
   $script:Checks.Add($Label); Write-Host "PASS $Label"
 }
 function Root { return [Windows.Automation.AutomationElement]::FromHandle($script:Window) }
-function Find-Control([string]$Name, [Windows.Automation.ControlType]$Type = $null) {
+function Find-Control([string]$Name, [Windows.Automation.ControlType]$Type = $null, [Windows.Automation.AutomationElement]$Parent = (Root)) {
   $Condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty,$Name)
   if ($null -ne $Type) {
     $Kind = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,$Type)
     $Condition = New-Object Windows.Automation.AndCondition($Condition,$Kind)
   }
-  return (Root).FindFirst([Windows.Automation.TreeScope]::Descendants,$Condition)
+  return $Parent.FindFirst([Windows.Automation.TreeScope]::Descendants,$Condition)
 }
 function Invoke-Control([string]$Name, [Windows.Automation.ControlType]$Type = [Windows.Automation.ControlType]::Button) {
   Wait-For { $null -ne (Find-Control $Name $Type) } $Name
