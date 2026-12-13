@@ -49,11 +49,9 @@ function Set-Downloads-Sidebar([bool]$Enabled) {
     $Control=Find-Control $SettingName $CheckBox
     $Control -and $Control.Current.IsEnabled -and $Control.GetCurrentPattern($Pattern).Current.ToggleState -eq $Before
   } 'current Downloads sidebar setting in Advanced'
-  # Focus the real checkbox in the scrollable Advanced pane. Settings search
-  # has its own coverage and is not required to reach this switch.
-  (Find-Control $SettingName $CheckBox).SetFocus()
-  Wait-For { Test-ControlFocus (Find-Control $SettingName $CheckBox) } 'focused Downloads sidebar setting'
-  [ChromeNative]::ToggleSettingsCheckbox($script:Window)
+  # Use the checkbox's scoped accessibility action. WebView2 can expose
+  # DOM focus before routing keyboard input to the Settings controller.
+  (Find-Control $SettingName $CheckBox).GetCurrentPattern($Pattern).Toggle()
   Wait-For {
     $Choice=(Read-Settings).PSObject.Properties['showDownloadsInSidebar']
     $Choice -and $Choice.Value -eq $Enabled
