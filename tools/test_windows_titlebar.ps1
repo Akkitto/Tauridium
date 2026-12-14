@@ -264,20 +264,62 @@ public static class ChromeNative {
     }
   }
   public static void ClickPoint(IntPtr owner,int x,int y,bool right) {
+    ClickPoint(owner,IntPtr.Zero,x,y,right);
+  }
+  private static bool OwnsInputPoint(IntPtr owner,IntPtr popup,Point p) {
+    return popup==IntPtr.Zero ? OwnsPoint(owner,p) : WindowFromPoint(p)==popup;
+  }
+  private static void ClickPoint(IntPtr owner,IntPtr popup,int x,int y,bool right) {
     Point p=new Point(); p.X=x; p.Y=y;
-    if (GetAncestor(WindowFromPoint(p),2)!=owner) throw new InvalidOperationException("Refusing to click outside the test window.");
+    if (!OwnsInputPoint(owner,popup,p)) throw new InvalidOperationException("Refusing to click outside the test window.");
     if (GetForegroundWindow()!=owner) throw new InvalidOperationException("Refusing to click a background test window.");
     if (!SetCursorPos(x,y)) throw new InvalidOperationException("Unable to position the test pointer.");
-    if (GetForegroundWindow()!=owner || GetAncestor(WindowFromPoint(p),2)!=owner) throw new InvalidOperationException("Test window lost foreground or point ownership before input.");
+    if (GetForegroundWindow()!=owner || !OwnsInputPoint(owner,popup,p)) throw new InvalidOperationException("Test window lost foreground or point ownership before input.");
     Input down=new Input(), up=new Input(); down.Data.Mouse.Flags=right?8u:2u; up.Data.Mouse.Flags=right?16u:4u;
     if (SendInput(2,new Input[]{down,up},Marshal.SizeOf(typeof(Input)))!=2) throw new InvalidOperationException("Test pointer input was blocked.");
   }
-  public static bool HasPopup(int pid) {
+  [StructLayout(LayoutKind.Sequential)] private struct MenuBarInfo {
+    public uint Size; public Rect Bounds; public IntPtr Menu, Popup; public uint Focus;
+  }
+  [DllImport("user32.dll")] private static extern bool GetMenuBarInfo(IntPtr hwnd,int objectId,int item,ref MenuBarInfo info);
+  [DllImport("user32.dll")] private static extern int GetMenuItemCount(IntPtr menu);
+  [DllImport("user32.dll")] private static extern uint GetMenuState(IntPtr menu,uint item,uint flags);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetMenuString(IntPtr menu,uint item,System.Text.StringBuilder text,int capacity,uint flags);
+  [DllImport("user32.dll")] private static extern bool GetMenuItemRect(IntPtr window,IntPtr menu,uint item,out Rect bounds);
+
+  public static bool ClickPopupItem(IntPtr owner,string name) {
+    IntPtr popup=PopupWindow(ProcessId(owner));
+    if (popup==IntPtr.Zero || GetForegroundWindow()!=owner) return false;
+    const int popupMenuObject=-4; // OBJID_CLIENT identifies the menu in a popup window.
+    const uint byPosition=0x400, disabledOrGrayed=0x3;
+    MenuBarInfo info=new MenuBarInfo(); info.Size=(uint)Marshal.SizeOf(typeof(MenuBarInfo));
+    if (!GetMenuBarInfo(popup,popupMenuObject,0,ref info) || info.Menu==IntPtr.Zero) return false;
+    int count=GetMenuItemCount(info.Menu);
+    if (count<=0) return false;
+    var text=new System.Text.StringBuilder(256);
+    for (uint item=0; item<count; item++) {
+      if (GetMenuString(info.Menu,item,text,text.Capacity,byPosition)==0 || text.ToString()!=name) continue;
+      uint state=GetMenuState(info.Menu,item,byPosition);
+      if (state==uint.MaxValue) return false;
+      if ((state & disabledOrGrayed)!=0) throw new InvalidOperationException("Native menu item is disabled: "+name);
+      Rect bounds;
+      if (!GetMenuItemRect(IntPtr.Zero,info.Menu,item,out bounds)) return false;
+      Point center=new Point(); center.X=(bounds.Left+bounds.Right)/2; center.Y=(bounds.Top+bounds.Bottom)/2;
+      if (WindowFromPoint(center)!=popup) return false;
+      ClickPoint(owner,popup,center.X,center.Y,false);
+      return true;
+    }
+    throw new InvalidOperationException("Native popup does not contain "+name+".");
+  }
+
+  private static IntPtr PopupWindow(int pid) {
     IntPtr h=IntPtr.Zero;
     while ((h=FindWindowEx(IntPtr.Zero,h,"#32768",null)) != IntPtr.Zero) {
-      uint owner; GetWindowThreadProcessId(h,out owner); if (owner==(uint)pid) return true;
-    } return false;
+      uint owner; GetWindowThreadProcessId(h,out owner);
+      if (owner==(uint)pid && IsWindowVisible(h)) return h;
+    } return IntPtr.Zero;
   }
+  public static bool HasPopup(int pid) { return PopupWindow(pid)!=IntPtr.Zero; }
 }
 '@
 $script:Child = $null

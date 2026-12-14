@@ -67,13 +67,15 @@
         </div>
       </div>
 
-      <button class="downloads-button" type="button" aria-label="Recent downloads" title="Recent downloads"
-        aria-current={downloadsOpen ? "page" : undefined} onclick={openRecentDownloads}>
-        <svg viewBox="0 0 20 20" aria-hidden="true">
-          <path d="M10 3v9m-3.5-3.5L10 12l3.5-3.5M4 13v3.5h12V13"></path>
-        </svg>
-        {#if !appSettings.sidebarCollapsed}<span>Downloads</span>{/if}
-      </button>
+      {#if appSettings.showDownloadsInSidebar}
+        <button class="downloads-button" type="button" aria-label="Recent downloads" title="Recent downloads"
+          aria-current={downloadsOpen ? "page" : undefined} onclick={openRecentDownloads}>
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M10 3v9m-3.5-3.5L10 12l3.5-3.5M4 13v3.5h12V13"></path>
+          </svg>
+          {#if !appSettings.sidebarCollapsed}<span>Downloads</span>{/if}
+        </button>
+      {/if}
 
       <div class="count">
         {services.length} services · {workspaces.length} workspaces{#if appVer} · <span class="ver">v{appVer}</span>{/if}

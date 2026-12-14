@@ -63,6 +63,7 @@ export function createAppSettingsDefaults(): AppSettings {
     workspaceIcons: {},
     downloadDirectory: "",
     askEachDownload: false,
+    showDownloadsInSidebar: false,
     downloadToasts: false,
     downloadToastLocation: "none",
     downloadToastParentLevels: 2,

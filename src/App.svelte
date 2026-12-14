@@ -682,6 +682,7 @@
     });
     // Native menu actions always route through the shell so service webviews cannot cover them.
     listen("open-settings", openAppSettings);
+    listen("open-downloads", openRecentDownloads);
     listen("open-add-service", openAdd);
     listen("open-add-workspace", openAddWorkspace);
     listen("open-about", openAbout);
@@ -1208,7 +1209,7 @@
         })),
       );
     } catch (err) {
-      error = `Unable to refresh the native Services menu: ${err}`;
+      error = `Unable to refresh the application menu: ${err}`;
     }
   }
 
@@ -2433,8 +2434,8 @@
       if (key === "automaticBackupSchedule" && value !== "startup") {
         void backups.maybeRunAutomaticBackup(false);
       }
+      if (key === "keybindings" || key === "showDownloadsInSidebar") await refreshNativeServicesMenu();
       if (key === "keybindings" || key === "captureServiceShortcuts") {
-        if (key === "keybindings") await refreshNativeServicesMenu();
         const restore = view === "service" ? activeService : null;
         cancelPreloading();
         await closeServices();
