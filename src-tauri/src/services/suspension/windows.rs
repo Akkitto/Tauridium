@@ -1349,7 +1349,7 @@ mod tests {
                 };
                 std::thread::spawn(move || {
                     let _ = socket.set_nonblocking(false);
-                    let _ = socket.set_read_timeout(Some(Duration::from_secs(1)));
+                    let _ = socket.set_read_timeout(Some(Duration::from_secs(10)));
                     let mut reader = BufReader::new(&socket);
                     let mut request = String::new();
                     if reader.read_line(&mut request).is_err() {
@@ -1440,10 +1440,31 @@ mod tests {
             } else {
                 "window.marker"
             };
-            let load_deadline = Instant::now() + Duration::from_secs(8);
-            // Rely on the native navigation event before issuing ExecuteScript.
-            // A probe submitted during the blank-to-fixture transition can
-            // still be pending in the document that the renderer discards.
+            let last_completion = Rc::new(Cell::new(None));
+            let completion = Rc::clone(&last_completion);
+            let mut completion_token = 0;
+            unsafe {
+                monitor.core.add_NavigationCompleted(
+                    &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+                        if let Some(args) = args {
+                            let mut id = 0;
+                            let mut status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+                            if args.NavigationId(&mut id).is_ok()
+                                && args.WebErrorStatus(&mut status).is_ok()
+                            {
+                                completion.set(Some((id, status.0)));
+                            }
+                        }
+                        Ok(())
+                    })),
+                    &mut completion_token,
+                )
+            }
+            .unwrap();
+            // The hosted runner starts a fresh browser profile per route.
+            // Await native completion before probing. A script submitted in
+            // the blank document can be discarded during the transition.
+            let load_deadline = Instant::now() + Duration::from_secs(30);
             while !monitor.activity.borrow().document_ready && Instant::now() < load_deadline {
                 pump_for(Duration::from_millis(20));
             }
@@ -1451,13 +1472,21 @@ mod tests {
                 let activity = monitor.activity.borrow();
                 assert!(
                     activity.document_ready,
-                    "{route} did not load: pending={} observed={} started={} outstanding={}",
+                    "{route} did not load: pending={} observed={} started={} outstanding={} loading={:?} last_completion={:?}",
                     monitor.initial_navigation.borrow().is_some(),
                     activity.observed,
                     activity.started,
-                    monitor.observations_starting.get()
+                    monitor.observations_starting.get(),
+                    activity.loading,
+                    last_completion.get()
                 );
             }
+            unsafe {
+                monitor
+                    .core
+                    .remove_NavigationCompleted(completion_token)
+                    .unwrap()
+            };
             assert_visibility(&view, true, route);
             assert_eq!(evaluate(&view, marker), 42, "fixture marker for {route}");
             if observed_work {
