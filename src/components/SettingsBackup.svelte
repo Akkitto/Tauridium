@@ -35,7 +35,7 @@
                 <div class="settings-list">
                   <div class="setting-card" id="settings-option-automaticBackupSchedule">
                     <div class="setting-copy"><span class="setting-label">Schedule</span><span class="setting-description">Choose when Tauridium creates automatic backups while it is running.</span></div>
-                    <select class="setting-control" aria-label="Automatic backup schedule" value={appSettings.automaticBackupSchedule} onchange={(e) => saveAppSetting("automaticBackupSchedule", e.currentTarget.value)}><option value="off">Off</option><option value="startup">On program startup</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select>
+                    <select class="select setting-control" aria-label="Automatic backup schedule" value={appSettings.automaticBackupSchedule} onchange={(e) => saveAppSetting("automaticBackupSchedule", e.currentTarget.value)}><option value="off">Off</option><option value="startup">On program startup</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select>
                   </div>
                   <div class="setting-card setting-card-stack" id="settings-option-automaticBackupDirectory">
                     <div class="setting-copy"><span class="setting-label">Output folder</span><span class="setting-description">{distributionInfo.automaticBackupsUsePrivateStorage ? "Flatpak stores scheduled backups in Tauridium's private application data so recurring writes do not require broad host filesystem access." : "Choose the folder used for scheduled and on-demand automatic backups. Leave unset to use Tauridium's managed configuration folder."}</span></div>
@@ -50,7 +50,7 @@
                   </div>
                   <div class="setting-card" id="settings-option-automaticBackupRetentionMode">
                     <div class="setting-copy"><span class="setting-label">Retention strategy</span><span class="setting-description">Choose a simple count, age limit, both limits together, or tiered GFS-style history.</span></div>
-                    <select class="setting-control" aria-label="Automatic backup retention strategy" value={appSettings.automaticBackupRetentionMode} onchange={(e) => saveAppSetting("automaticBackupRetentionMode", e.currentTarget.value)}>
+                    <select class="select setting-control" aria-label="Automatic backup retention strategy" value={appSettings.automaticBackupRetentionMode} onchange={(e) => saveAppSetting("automaticBackupRetentionMode", e.currentTarget.value)}>
                       <option value="count">Newest backup count</option>
                       <option value="age">Maximum age</option>
                       <option value="countAndAge">Count and maximum age</option>
@@ -87,6 +87,13 @@
     padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border2);
     background: var(--input); color: var(--text); font-size: 14px;
   }
+  .select {
+    appearance: none; padding: 8px 30px 8px 10px; border-radius: 8px;
+    border: 1px solid var(--border2); background: var(--input); color: var(--text); font-size: 13px;
+    background-image: linear-gradient(45deg, transparent 50%, var(--text) 50%), linear-gradient(135deg, var(--text) 50%, transparent 50%);
+    background-position: calc(100% - 14px) 50%, calc(100% - 10px) 50%;
+    background-size: 4px 4px; background-repeat: no-repeat;
+  }
   .primary {
     padding: 10px 14px; border: none; border-radius: 8px; background: var(--accent);
     color: var(--accent-fg); font-weight: 700; cursor: pointer;
@@ -97,7 +104,7 @@
   .secondary:hover { background: var(--hover); border-color: var(--accent); }
   .secondary:disabled { opacity: 0.55; cursor: default; }
   .secondary.sm { padding: 6px 10px; font-size: 12px; }
-  .setting-card:focus-visible, .primary:focus-visible, .secondary:focus-visible {
+  .setting-card:focus-visible, .primary:focus-visible, .secondary:focus-visible, .select:focus-visible {
     outline: 2px solid var(--accent); outline-offset: 2px;
   }
   .settings-section { display: flex; flex-direction: column; gap: 10px; }

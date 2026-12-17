@@ -56,6 +56,14 @@ public static class ChromeNative {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr h,System.Text.StringBuilder name,int length);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr h,System.Text.StringBuilder text,int length);
   [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr h,int command);
+  public static void MinimizeHostedOverlay(IntPtr window,int owner) {
+    const int forceMinimize=11;
+    // Minimize the identified runner window even if its UI thread is hung.
+    if (GetForegroundWindow()==window && ProcessId(window)==owner) ShowWindowAsync(window,forceMinimize);
+  }
+  public static bool HostedOverlayCleared(IntPtr window,int owner) {
+    return GetForegroundWindow()!=window || ProcessId(window)!=owner || !IsWindowVisible(window) || IsIconic(window);
+  }
   private static readonly string WslPromptTitle=System.IO.Path.Combine(Environment.SystemDirectory,"wsl.exe");
   private static int WslPromptMinimizeRequests;
   public static int WslPromptRequests {
@@ -430,19 +438,18 @@ function Invoke-Control([string]$Name, [Windows.Automation.ControlType]$Type = [
 function Prepare-Hosted-Desktop {
   Write-Host ('Hosted desktop: '+[ChromeNative]::DesktopMetadata())
   # A fresh windows-11-arm image can leave a full-screen WWAHost onboarding
-  # window above desktop apps. This disposable-host fixture must be interactive;
-  # close only that observed foreground host, never arbitrary running processes.
+  # window above desktop apps. Check the overlay window itself since the shell
+  # can keep the host process alive after it dismisses a window.
   $Foreground = [ChromeNative]::GetForegroundWindow()
-  $Owner = Get-Process -Id ([ChromeNative]::ProcessId($Foreground)) -ErrorAction SilentlyContinue
-  if ($Owner -and $Owner.ProcessName -eq 'WWAHost') {
-    [ChromeNative]::PostMessageW($Foreground,0x10,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null
-    if (-not $Owner.WaitForExit(5000)) {
-      $Owner.Kill()
-      if (-not $Owner.WaitForExit(5000)) { throw 'Fresh-host WWAHost overlay did not close.' }
-    }
-    $Owner.Dispose()
-    Write-Host 'Closed the foreground fresh-host WWAHost overlay for isolated native GUI validation.'
-  }
+  $OverlayProcessId = [ChromeNative]::ProcessId($Foreground)
+  $Owner = Get-Process -Id $OverlayProcessId -ErrorAction SilentlyContinue
+  if (-not $Owner) { return }
+  try {
+    if ($Owner.ProcessName -ne 'WWAHost') { return }
+    [ChromeNative]::MinimizeHostedOverlay($Foreground,$OverlayProcessId)
+    Wait-For { [ChromeNative]::HostedOverlayCleared($Foreground,$OverlayProcessId) } 'fresh-host WWAHost overlay to clear' 15
+    Write-Host 'Cleared the foreground fresh-host WWAHost window for isolated native GUI validation.'
+  } finally { $Owner.Dispose() }
 }
 function Start-Tauridium {
   Prepare-Hosted-Desktop
