@@ -179,6 +179,7 @@ pub(crate) struct ServiceMenuState {
     core: Mutex<Core>,
     // Native work is serialized on blocking workers, never while holding core.
     lifecycle: Mutex<RendererLifecycle>,
+    has_menu_targets: AtomicBool,
     prewarm_pending: AtomicBool,
     #[cfg(target_os = "linux")]
     gtk_layout: Arc<Mutex<Option<Layout>>>,
@@ -496,11 +497,30 @@ fn install_gtk(view: &Webview, layout: Arc<Mutex<Option<Layout>>>) -> Result<(),
     receive.recv().map_err(|error| error.to_string())?
 }
 
+pub(crate) fn update_menu_targets(app: &AppHandle, has_services: bool) {
+    app.state::<ServiceMenuState>()
+        .has_menu_targets
+        .store(has_services, Ordering::Relaxed);
+    if has_services {
+        schedule_prewarm(app);
+    }
+}
+
+fn can_prewarm(app: &AppHandle, state: &ServiceMenuState) -> bool {
+    state.has_menu_targets.load(Ordering::Relaxed)
+        && app
+            .state::<AppState>()
+            .preload_exposed
+            .load(Ordering::Relaxed)
+        && Preferences::current(app).prewarm
+        && app.get_webview(LABEL).is_none()
+}
+
 pub(crate) fn schedule_prewarm(app: &AppHandle) {
-    if !Preferences::current(app).prewarm || app.get_webview(LABEL).is_some() {
+    let state = app.state::<ServiceMenuState>();
+    if !can_prewarm(app, &state) {
         return;
     }
-    let state = app.state::<ServiceMenuState>();
     if state.prewarm_pending.swap(true, Ordering::Relaxed) {
         return;
     }
@@ -511,13 +531,7 @@ pub(crate) fn schedule_prewarm(app: &AppHandle) {
             let state = app.state::<ServiceMenuState>();
             let mut lifecycle = state.lifecycle.lock().unwrap();
             state.prewarm_pending.store(false, Ordering::Relaxed);
-            if !app
-                .state::<AppState>()
-                .preload_exposed
-                .load(Ordering::Relaxed)
-                || !Preferences::current(&app).prewarm
-                || app.get_webview(LABEL).is_some()
-            {
+            if !can_prewarm(&app, &state) {
                 return;
             }
             match ensure_view(&app) {
@@ -532,12 +546,7 @@ pub(crate) fn settings_changed(app: &AppHandle, before: Preferences, after: Pref
     if before == after {
         return;
     }
-    if after.prewarm
-        && app
-            .state::<AppState>()
-            .preload_exposed
-            .load(Ordering::Relaxed)
-    {
+    if after.prewarm {
         schedule_prewarm(app);
         return;
     }
