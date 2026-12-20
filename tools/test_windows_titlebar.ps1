@@ -904,7 +904,7 @@ function Test-Service-Menus {
     foreach ($Mode in @('unified','classic','native')) {
       $Config=Read-Settings
       foreach ($Entry in @{
-        unifiedTitleBar=($Mode -ne 'classic'); prettyServiceContextMenu=($Mode -ne 'native');
+        unifiedTitleBar=($Mode -ne 'classic'); prettyServiceContextMenu=($Mode -ne 'native'); prewarmServiceContextMenu=$false;
         preloadServices=$false; fetchMissingServiceIcons=$false; serviceZoomLevels=@{}; theme='dark'; closeToSystemTray=$false
         adaptiveWebviewLifecycle=($Mode -eq 'unified')
       }.GetEnumerator()) { $Config | Add-Member -NotePropertyName $Entry.Key -NotePropertyValue $Entry.Value -Force }

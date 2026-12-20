@@ -47,7 +47,11 @@ class Patch0429Tests(unittest.TestCase):
     self.assertIn("prettyServiceContextMenu: true", APP)
     self.assertIn('settings.insert("prettyServiceContextMenu".into(), true.into());', MAIN)
     self.assertIn('"prettyServiceContextMenu",', MAIN)
-    self.assertIn("Use original service context menu", APP)
+    advanced = (ROOT / "src/components/SettingsAdvanced.svelte").read_text(encoding="utf-8")
+    fine_tuning = advanced.split("<summary>Fine-tuning</summary>", 1)[1].split("</details>", 1)[0]
+    self.assertIn("Use styled service context menu", fine_tuning)
+    self.assertIn('settingKey={"prettyServiceContextMenu"}', fine_tuning)
+    self.assertIn('settingKey={"prewarmServiceContextMenu"}', fine_tuning)
     renderer = (ROOT / 'src/ServiceMenu.svelte').read_text(encoding='utf-8')
     self.assertIn('class="service-context-menu"', renderer)
     self.assertIn('ServiceMenuController', APP)

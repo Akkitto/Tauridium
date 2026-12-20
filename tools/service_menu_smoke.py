@@ -132,7 +132,8 @@ def main() -> int:
                     for index, (key, name) in enumerate([('alpha', 'Alpha fixture'), ('beta', 'Beta fixture')])]
         settings = {'preloadServices': False, 'fetchMissingServiceIcons': False, 'closeToSystemTray': False,
                     'sidebarWidth': 220, 'sidebarWidthMode': 'pixels', 'theme': theme if theme != 'native' else 'dark',
-                    'prettyServiceContextMenu': theme != 'native', 'customTitleTemplatesEnabled': True,
+                    'prettyServiceContextMenu': theme != 'native', 'prewarmServiceContextMenu': False,
+                    'customTitleTemplatesEnabled': True,
                     'windowTitleTemplate': TITLE, 'taskbarTitleTemplate': TITLE}
         for name, value in [('session.json', {'mode': 'local', 'version': 1}),
                             ('local_profile.json', {'version': 1, 'services': services, 'workspaces': []}),

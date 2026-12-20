@@ -1,5 +1,9 @@
 //! App-owned styled popup above native service views. Remote pages receive no IPC.
+use crate::app_settings::performance::PerformanceMode;
+use crate::{startup_diagnostics, AppState};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "linux")]
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -10,6 +14,33 @@ use tauri::{
 };
 
 const LABEL: &str = "service-menu";
+const PREWARM_DELAY: std::time::Duration = std::time::Duration::from_millis(750);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Preferences {
+    styled: bool,
+    prewarm: bool,
+}
+
+impl Preferences {
+    pub(crate) fn from_settings(settings: &Value) -> Self {
+        let styled = settings
+            .get("prettyServiceContextMenu")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let prewarm = styled
+            && PerformanceMode::from_settings(settings) != PerformanceMode::Performance
+            && settings
+                .get("prewarmServiceContextMenu")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+        Self { styled, prewarm }
+    }
+
+    fn current(app: &AppHandle) -> Self {
+        Self::from_settings(&app.state::<AppState>().settings.lock().unwrap())
+    }
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -139,10 +170,16 @@ struct Layout {
 }
 
 #[derive(Default)]
+struct RendererLifecycle {
+    unused_prewarm: bool,
+}
+
+#[derive(Default)]
 pub(crate) struct ServiceMenuState {
     core: Mutex<Core>,
     // Native work is serialized on blocking workers, never while holding core.
-    lifecycle: Mutex<()>,
+    lifecycle: Mutex<RendererLifecycle>,
+    prewarm_pending: AtomicBool,
     #[cfg(target_os = "linux")]
     gtk_layout: Arc<Mutex<Option<Layout>>>,
 }
@@ -459,6 +496,112 @@ fn install_gtk(view: &Webview, layout: Arc<Mutex<Option<Layout>>>) -> Result<(),
     receive.recv().map_err(|error| error.to_string())?
 }
 
+pub(crate) fn schedule_prewarm(app: &AppHandle) {
+    if !Preferences::current(app).prewarm || app.get_webview(LABEL).is_some() {
+        return;
+    }
+    let state = app.state::<ServiceMenuState>();
+    if state.prewarm_pending.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(PREWARM_DELAY).await;
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = app.state::<ServiceMenuState>();
+            let mut lifecycle = state.lifecycle.lock().unwrap();
+            state.prewarm_pending.store(false, Ordering::Relaxed);
+            if !app
+                .state::<AppState>()
+                .preload_exposed
+                .load(Ordering::Relaxed)
+                || !Preferences::current(&app).prewarm
+                || app.get_webview(LABEL).is_some()
+            {
+                return;
+            }
+            match ensure_view(&app) {
+                Ok(()) => lifecycle.unused_prewarm = true,
+                Err(error) => report(error),
+            }
+        });
+    });
+}
+
+pub(crate) fn settings_changed(app: &AppHandle, before: Preferences, after: Preferences) {
+    if before == after {
+        return;
+    }
+    if after.prewarm
+        && app
+            .state::<AppState>()
+            .preload_exposed
+            .load(Ordering::Relaxed)
+    {
+        schedule_prewarm(app);
+        return;
+    }
+    if !after.styled || (before.prewarm && !after.prewarm) {
+        // Invalidate a pending or visible styled popup before queuing native cleanup.
+        let session = if after.styled {
+            None
+        } else {
+            app.state::<ServiceMenuState>()
+                .core
+                .lock()
+                .unwrap()
+                .session
+                .take()
+        };
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = app.state::<ServiceMenuState>();
+            let mut lifecycle = state.lifecycle.lock().unwrap();
+            // The preference may have changed again while this worker was queued.
+            let current = Preferences::current(&app);
+            let result = if !current.styled || (!current.prewarm && lifecycle.unused_prewarm) {
+                unload_view(&app).map(|()| lifecycle.unused_prewarm = false)
+            } else if session.is_some() {
+                hide_idle(&app)
+            } else {
+                Ok(())
+            };
+            if let Err(error) = result {
+                report(error);
+            }
+            if let Some(session) = session {
+                if let Err(error) = notify_closed(&app, session.id, false) {
+                    report(error);
+                }
+            }
+        });
+    }
+}
+
+fn unload_view(app: &AppHandle) -> Result<(), String> {
+    let Some(view) = app.get_webview(LABEL) else {
+        return Ok(());
+    };
+    // Hide before dropping the controller so a failed close leaves no input surface.
+    let hidden = view.hide();
+    if let Err(error) = view.close() {
+        hidden.map_err(|hide_error| {
+            format!("Unable to hide service menu ({hide_error}) or close it ({error})")
+        })?;
+        return Err(format!("Unable to close hidden service menu: {error}"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        *app.state::<ServiceMenuState>().gtk_layout.lock().unwrap() = None;
+    }
+    startup_diagnostics::log(
+        "primary",
+        "service_menu.renderer.unloaded",
+        "Styled service menu renderer released",
+    );
+    Ok(())
+}
+
 fn ensure_view(app: &AppHandle) -> Result<(), String> {
     if app.get_webview(LABEL).is_some() {
         return Ok(());
@@ -469,6 +612,9 @@ fn ensure_view(app: &AppHandle) -> Result<(), String> {
         .ok_or("Main webview is unavailable")?
         .url()
         .map_err(|error| error.to_string())?;
+    if owner.host_str().is_none() {
+        return Err("Main webview has not loaded its app origin".into());
+    }
     let builder = WebviewBuilder::new(LABEL, WebviewUrl::App("index.html".into()))
         .focused(false)
         .disable_drag_drop_handler()
@@ -504,18 +650,35 @@ fn ensure_view(app: &AppHandle) -> Result<(), String> {
     let view = app
         .get_webview(LABEL)
         .ok_or("Service menu renderer is unavailable")?;
-    view.hide().map_err(|error| error.to_string())?;
-    #[cfg(target_os = "linux")]
-    {
-        install_gtk(&view, app.state::<ServiceMenuState>().gtk_layout.clone())?;
-        view.reload().map_err(|error| error.to_string())?;
+    let initialized = (|| -> Result<(), String> {
+        view.hide().map_err(|error| error.to_string())?;
+        #[cfg(target_os = "linux")]
+        {
+            install_gtk(&view, app.state::<ServiceMenuState>().gtk_layout.clone())?;
+            view.reload().map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = initialized {
+        if let Err(cleanup_error) = unload_view(app) {
+            report(cleanup_error);
+        }
+        return Err(error);
     }
+    startup_diagnostics::log(
+        "primary",
+        "service_menu.renderer.created",
+        "Styled service menu renderer initialized",
+    );
     Ok(())
 }
 
 fn reveal(app: &AppHandle, id: u64, focus: bool) -> Result<bool, String> {
     let state = app.state::<ServiceMenuState>();
     let _lifecycle = state.lifecycle.lock().unwrap();
+    if !Preferences::current(app).styled {
+        return Ok(false);
+    }
     let value = {
         let core = state.core.lock().unwrap();
         core.session
@@ -766,13 +929,19 @@ pub(crate) async fn prepare_service_menu(
     let id = tauri::async_runtime::spawn_blocking(move || {
         let app = handle;
         let state = app.state::<ServiceMenuState>();
-        let _lifecycle = state.lifecycle.lock().unwrap();
+        let mut lifecycle = state.lifecycle.lock().unwrap();
         let previous = state.core.lock().unwrap().session.take();
         hide_idle(&app)?;
         if let Some(previous) = previous {
             notify_closed(&app, previous.id, false)?;
         }
-        let id = state.core.lock().unwrap().prepare(request);
+        let id = {
+            let mut core = state.core.lock().unwrap();
+            if !Preferences::current(&app).styled {
+                return Err("The native service context menu is selected".into());
+            }
+            core.prepare(request)
+        };
         if state.core.lock().unwrap().session.is_none() {
             return Ok(id);
         }
@@ -781,6 +950,7 @@ pub(crate) async fn prepare_service_menu(
             hide_idle(&app)?;
             return Err(error);
         }
+        lifecycle.unused_prewarm = false;
         Ok(id)
     })
     .await
@@ -811,9 +981,7 @@ pub(crate) async fn prepare_service_menu(
             core.session.is_none() && core.revision == id
         };
         if idle {
-            if let Some(view) = app.get_webview(LABEL) {
-                view.close().map_err(|error| error.to_string())?;
-            }
+            unload_view(&app)?;
         }
         Ok::<(), String>(())
     })
@@ -973,6 +1141,29 @@ mod tests {
             theme: "dark".into(),
         }
     }
+    #[test]
+    fn only_a_styled_menu_outside_performance_can_prewarm() {
+        use serde_json::json;
+
+        assert!(Preferences::from_settings(&json!({})).prewarm);
+        for mode in ["feature", "balanced", "performance"] {
+            for styled in [false, true] {
+                for prewarm in [false, true] {
+                    let preferences = Preferences::from_settings(&json!({
+                        "performanceMode": mode,
+                        "prettyServiceContextMenu": styled,
+                        "prewarmServiceContextMenu": prewarm,
+                    }));
+                    assert_eq!(preferences.styled, styled);
+                    assert_eq!(
+                        preferences.prewarm,
+                        styled && prewarm && mode != "performance"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn stale_close_and_action_cannot_affect_new_opening() {
         let mut core = Core::default();

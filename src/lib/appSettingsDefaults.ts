@@ -44,6 +44,7 @@ export function createAppSettingsDefaults(): AppSettings {
     fetchMissingServiceIcons: true,
     reloadToasts: true,
     prettyServiceContextMenu: true,
+    prewarmServiceContextMenu: true,
     sidebarServiceDragReorder: true,
     captureServiceShortcuts: true,
     serviceShortcutCaptureOverrides: {},

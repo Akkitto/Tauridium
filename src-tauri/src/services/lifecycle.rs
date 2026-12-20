@@ -182,6 +182,9 @@ pub(crate) fn publish_preload_exposure(window: &tauri::Window) {
     let app = window.app_handle();
     let state = app.state::<AppState>();
     if state.preload_exposed.swap(exposed, Ordering::Relaxed) != exposed {
+        if exposed {
+            service_menu::schedule_prewarm(app);
+        }
         #[cfg(windows)]
         super::suspension::windows::refresh(app);
         let _ = app.emit_to(

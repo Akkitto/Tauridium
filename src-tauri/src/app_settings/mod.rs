@@ -19,7 +19,9 @@ use self::validation::{
     valid_service_setting_id, validate_app_settings_value, validate_order_ids,
     SERVICE_ZOOM_DEFAULT_PERCENT, SERVICE_ZOOM_MAX_PERCENT, SERVICE_ZOOM_MIN_PERCENT,
 };
-use crate::{audit, download_toast, startup_diagnostics, window_chrome, write_atomic, AppState};
+use crate::{
+    audit, download_toast, service_menu, startup_diagnostics, window_chrome, write_atomic, AppState,
+};
 use serde_json::Value;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
@@ -150,6 +152,8 @@ pub(crate) fn persist_app_settings(
     let mut cached = state.settings.lock().unwrap();
     let before = performance::PerformanceMode::poll_interval(&cached);
     let after = performance::PerformanceMode::poll_interval(settings);
+    let menu_before = service_menu::Preferences::from_settings(&cached);
+    let menu_after = service_menu::Preferences::from_settings(settings);
     #[cfg(windows)]
     let visibility_changed = (performance::PerformanceMode::from_settings(&cached)
         == performance::PerformanceMode::Performance)
@@ -168,6 +172,7 @@ pub(crate) fn persist_app_settings(
         state.badges.update_interval(after);
     }
     drop(cached);
+    service_menu::settings_changed(app, menu_before, menu_after);
     if before.is_some() && after.is_none() {
         crate::services::stop_recipe_observers(app);
     }

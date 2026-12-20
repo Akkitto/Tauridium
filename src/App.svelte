@@ -2402,6 +2402,7 @@
   async function saveAppSetting(key: keyof AppSettings, value: unknown) {
     const previous = (appSettings as Record<string, unknown>)[key];
     (appSettings as Record<string, unknown>)[key] = value;
+    if (key === "prettyServiceContextMenu") closeServiceContextMenu();
     if (key === "sidebarServiceDragReorder" && value === false) {
       clearServiceDragState();
       clearServiceDragSelection();

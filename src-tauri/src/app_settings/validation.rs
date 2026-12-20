@@ -87,6 +87,7 @@ pub(crate) fn default_app_settings_value() -> Value {
     settings.insert("webviewResidencyBudget".into(), 0.into());
     settings.insert("reloadToasts".into(), true.into());
     settings.insert("prettyServiceContextMenu".into(), true.into());
+    settings.insert("prewarmServiceContextMenu".into(), true.into());
     settings.insert("sidebarServiceDragReorder".into(), true.into());
     settings.insert("captureServiceShortcuts".into(), true.into());
     settings.insert(
@@ -321,6 +322,7 @@ pub(crate) fn validate_app_settings_value(settings: &Value) -> Result<(), String
         "fetchMissingServiceIcons",
         "reloadToasts",
         "prettyServiceContextMenu",
+        "prewarmServiceContextMenu",
         "askEachDownload",
         "showDownloadsInSidebar",
         "sidebarServiceDragReorder",

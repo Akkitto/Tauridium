@@ -353,6 +353,12 @@ fn sparse_performance_settings_get_their_preset_defaults_and_keep_explicit_overr
 
 #[test]
 fn performance_mode_and_fine_tuning_are_validated_when_settings_are_loaded() {
+    let old = merge_app_settings_value(&json!({"prettyServiceContextMenu": false})).unwrap();
+    assert_eq!(old["prewarmServiceContextMenu"], true);
+    assert_eq!(old["prettyServiceContextMenu"], false);
+    let opted_out = merge_app_settings_value(&json!({"prewarmServiceContextMenu": false})).unwrap();
+    assert_eq!(opted_out["prewarmServiceContextMenu"], false);
+    assert!(merge_app_settings_value(&json!({"prewarmServiceContextMenu": "true"})).is_err());
     assert!(merge_app_settings_value(&json!({"performanceMode": "unknown"})).is_err());
     for invalid in [json!(1), json!(-2), json!(61), json!("4")] {
         assert!(merge_app_settings_value(&json!({
