@@ -56,17 +56,24 @@
 
   onMount(() => {
     let closed = false;
+    let modelRevision = 0;
     const cleanups: (() => void)[] = [];
     async function connect() {
       for (const registration of [
-        listen<WindowChrome>("window-chrome-changed", (event) => update(event.payload)),
+        listen<WindowChrome>("window-chrome-changed", (event) => {
+          if (closed) return;
+          modelRevision++;
+          update(event.payload);
+        }),
         listen<number>("window-chrome-focus-menu", (event) => focus(event.payload)),
       ]) {
         const unlisten = await registration;
         if (closed) unlisten(); else cleanups.push(unlisten);
       }
+      const requestedRevision = modelRevision;
       const initial = await getWindowChrome();
-      if (!closed) update(initial);
+      // A startup refresh can arrive while the initial IPC response is pending.
+      if (!closed && modelRevision === requestedRevision) update(initial);
     }
     void connect().catch((err) => { if (!closed) error = `Unable to initialize the title bar: ${err}`; });
     return () => { closed = true; cleanups.forEach((cleanup) => cleanup()); };

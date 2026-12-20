@@ -2872,6 +2872,8 @@ fn main() {
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
             reveal_main_window_after_startup_restore(app.handle(), start_minimized);
+            // The main renderer can set its title before unified chrome is enabled.
+            window_chrome::refresh(app.handle());
             if let Some(window) = app.get_window("main") {
                 services::lifecycle::publish_preload_exposure(&window);
             }
