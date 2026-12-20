@@ -190,7 +190,14 @@ function Test-Download-Reveal {
     Wait-For { $null -ne (Find-Control 'This download is no longer at its saved location. It may have been moved or deleted.') } 'moved-file explanation'
     Check ($null -ne (Find-Control 'Show in folder')) 'moved-file failure retains the retry action'
     Invoke-Control 'Dismiss download notification'
-    Wait-For { $null -eq (Find-Control 'Show in folder') } 'dismissed download action'
+    Wait-For {
+      # Closing the toast removes its WebView from the live automation tree.
+      # Require the service document and retry a stale element during teardown.
+      try {
+        ($null -ne (Find-Control 'Download selection fixture file' ([Windows.Automation.ControlType]::Hyperlink))) -and
+          ($null -eq (Find-Control 'Show in folder'))
+      } catch [Windows.Automation.ElementNotAvailableException] { $false }
+    } 'dismissed download action with the service still open'
     Check $true 'completed downloads reveal safely and moved files remain dismissible'
 
     Open-Recent-Downloads
