@@ -1526,6 +1526,7 @@ async fn delete_workspace(
 async fn logout(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     state.creations.cancel_all();
     recent_downloads::end_session(&app);
+    service_menu::update_menu_targets(&app, false);
     state.known_services.lock().unwrap().clear();
     *state.server.lock().unwrap() = None;
     *state.token.lock().unwrap() = None;
@@ -1576,6 +1577,8 @@ fn sync_services_menu(app: AppHandle, services: Vec<NativeServiceMenuEntry>) -> 
     app.set_menu(menu)
         .map_err(|error| format!("Unable to install native application menu: {error}"))?;
     window_chrome::keep_menu_unified(&app)?;
+    // The local shell requests this after it populates the service list.
+    service_menu::update_menu_targets(&app, !services.is_empty());
     Ok(())
 }
 
@@ -2869,6 +2872,8 @@ fn main() {
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
             reveal_main_window_after_startup_restore(app.handle(), start_minimized);
+            // The main renderer can set its title before unified chrome is enabled.
+            window_chrome::refresh(app.handle());
             if let Some(window) = app.get_window("main") {
                 services::lifecycle::publish_preload_exposure(&window);
             }

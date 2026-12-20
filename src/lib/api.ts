@@ -419,6 +419,7 @@ export interface AppSettings {
   fetchMissingServiceIcons: boolean;
   reloadToasts: boolean;
   prettyServiceContextMenu: boolean;
+  prewarmServiceContextMenu: boolean;
   sidebarServiceDragReorder: boolean;
   captureServiceShortcuts: boolean;
   serviceShortcutCaptureOverrides: Record<string, boolean>;

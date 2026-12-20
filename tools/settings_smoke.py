@@ -304,14 +304,24 @@ def main() -> int:
             click(word(rows, "Advanced"))
             text, rows, _ = capture(window, f"{name}-advanced")
             assert "Performance mode" in text, f"Advanced layout obscures its first section: {text}"
-            for step in range(8):
-              if "Service context menu" in text:
-                break
-              xdo("mousemove", "--sync", width - 25, height // 2)
-              xdo("click", "--repeat", 2, "--delay", 30, 5)
-              time.sleep(0.2)
-              text, rows, _ = capture(window, f"{name}-advanced-context-menu-{step}")
-            assert "Service context menu" in text, "Service context menu settings are not reachable by scrolling"
+            assert "Fine-tuning" in text, "Performance fine-tuning is not reachable"
+            assert "Use styled service context menu" not in text, "Performance fine-tuning must begin collapsed"
+            style_label = "Use styled service context menu"
+            warm_label = "Pre-warm the service context menu"
+            search_setting(style_label, style_label, "service-menu-style")
+            xdo("key", "--clearmodifiers", "space")
+            wait_for(lambda: saved("prettyServiceContextMenu", False), "native context menu preference")
+            search_setting(warm_label, warm_label, "service-menu-warm-unavailable")
+            xdo("key", "--clearmodifiers", "space")
+            assert saved("prewarmServiceContextMenu", True), "Native mode must preserve the pre-warming preference"
+            search_setting(style_label, style_label, "service-menu-restore-style")
+            xdo("key", "--clearmodifiers", "space")
+            wait_for(lambda: saved("prettyServiceContextMenu", True), "restored styled context menu")
+            search_setting(warm_label, warm_label, "service-menu-warm")
+            xdo("key", "--clearmodifiers", "space")
+            wait_for(lambda: saved("prewarmServiceContextMenu", False), "pre-warming opt-out")
+            top(width, height)
+            _, rows, _ = capture(window, f"{name}-advanced-return-tabs")
             general = word(rows, "General")
             click(general)
             text, rows, _ = capture(window, f"{name}-return-general")

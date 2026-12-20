@@ -189,27 +189,32 @@ class NativeDisplay:
                 row["left"] += left
                 row["top"] += top
                 rows.append(row)
-        # Read each zoom line separately. A whole-window OCR pass can retain
-        # only the disabled Reset label in the light theme, which must never be
-        # mistaken for the enabled Zoom in action.
+        # Read the zoom rows separately so OCR cannot mistake disabled Reset
+        # for the enabled Zoom in action. Also isolate the light red Disable
+        # label if the wider crop omitted it against the light menu background.
+        line_regions = []
         reloads = [row for row in rows if row["text"] == "Reload"]
         if reloads:
             reload = min(reloads, key=lambda row: row["top"])
-            for offset in (36, 70, 104):
-                left, top = reload["left"], reload["top"] + offset
-                png = subprocess.run(["magick", str(path), "-crop", f"210x28+{left}+{top}",
-                                      "+repage", "-resize", "300%", "png:-"], env=self.env,
-                                     check=True, capture_output=True, timeout=15).stdout
-                ocr = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "7", "tsv"], input=png,
-                                     env=self.env, check=True, capture_output=True, timeout=30).stdout.decode()
-                for row in csv.DictReader(io.StringIO(ocr), delimiter="\t"):
-                    if not row.get("text", "").strip():
-                        continue
-                    for field in ("left", "top", "width", "height"):
-                        row[field] = round(int(row[field]) / 3)
-                    row["left"] += left
-                    row["top"] += top
-                    rows.append(row)
+            line_regions.extend((reload["left"], reload["top"] + offset, 210) for offset in (36, 70, 104))
+        duplicates = [row for row in rows if row["text"] == "Duplicate"]
+        if duplicates and not any(row["text"] == "Disable" for row in rows):
+            duplicate = min(duplicates, key=lambda row: row["top"])
+            line_regions.append((max(0, duplicate["left"] - 3), duplicate["top"] + 37, 135))
+        for left, top, width in line_regions:
+            png = subprocess.run(["magick", str(path), "-crop", f"{width}x28+{left}+{top}",
+                                  "+repage", "-resize", "300%", "-colorspace", "Gray", "-normalize", "png:-"],
+                                 env=self.env, check=True, capture_output=True, timeout=15).stdout
+            ocr = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "7", "tsv"], input=png,
+                                 env=self.env, check=True, capture_output=True, timeout=30).stdout.decode()
+            for row in csv.DictReader(io.StringIO(ocr), delimiter="\t"):
+                if not row.get("text", "").strip():
+                    continue
+                for field in ("left", "top", "width", "height"):
+                    row[field] = round(int(row[field]) / 3)
+                row["left"] += left
+                row["top"] += top
+                rows.append(row)
         text = " ".join(row["text"] for row in rows)
         (self.output / f"{name}.txt").write_text(text + "\n", encoding="utf-8")
         return text, rows
@@ -371,7 +376,7 @@ catch(error){if(/not permitted|not authorized|restricted|not allowed|denied/i.te
                                 for index, (key, name) in enumerate((("alpha", "Alpha fixture"), ("beta", "Beta fixture")))]
                     settings = {"preloadServices": False, "fetchMissingServiceIcons": False,
                                 "closeToSystemTray": False, "sidebarWidth": 220, "sidebarWidthMode": "pixels",
-                                "theme": theme, "prettyServiceContextMenu": True,
+                                "theme": theme, "prettyServiceContextMenu": True, "prewarmServiceContextMenu": False,
                                 "customTitleTemplatesEnabled": True, "windowTitleTemplate": TITLE,
                                 "taskbarTitleTemplate": TITLE, "downloadToasts": True,
                                 "downloadToastDuration": 0, "downloadToastLocation": "none",

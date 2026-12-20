@@ -65,24 +65,47 @@ public static class ChromeNative {
     return GetForegroundWindow()!=window || ProcessId(window)!=owner || !IsWindowVisible(window) || IsIconic(window);
   }
   private static readonly string WslPromptTitle=System.IO.Path.Combine(Environment.SystemDirectory,"wsl.exe");
-  private static int WslPromptMinimizeRequests;
+  private static int WslPromptMinimizeRequests, OnboardingDismissals;
   public static int WslPromptRequests {
     get { return System.Threading.Volatile.Read(ref WslPromptMinimizeRequests); }
+  }
+  public static int OnboardingRequests {
+    get { return System.Threading.Volatile.Read(ref OnboardingDismissals); }
   }
   public static bool IsHostedWslPrompt(string windowClass,string title) {
     return windowClass=="CASCADIA_HOSTING_WINDOW_CLASS"
       && (String.Equals(title,WslPromptTitle,StringComparison.OrdinalIgnoreCase)
        || String.Equals(title,"Administrator: "+WslPromptTitle,StringComparison.OrdinalIgnoreCase));
   }
-  public static IDisposable GuardHostedWslPrompt() {
-    // The Windows ARM64 hosted image can repeatedly put its WSL update
-    // prompt above the window under test. runner-images issue #14264.
+  public static IDisposable GuardHostedDesktopPrompts() {
+    // A GitHub-hosted ARM64 runner can open first-sign-in onboarding and
+    // WSL update prompts during GUI tests. See runner-images #14069 and #14264.
+    int session;
+    using (var current=System.Diagnostics.Process.GetCurrentProcess()) session=current.SessionId;
     return new System.Threading.Timer(delegate {
       IntPtr window=GetForegroundWindow();
-      if (window==IntPtr.Zero || IsIconic(window)) return;
+      if (window==IntPtr.Zero) return;
       var name=new System.Text.StringBuilder(128);
       GetClassName(window,name,name.Capacity);
-      if (name.ToString()!="CASCADIA_HOSTING_WINDOW_CLASS") return;
+      string windowClass=name.ToString();
+      if (windowClass=="Windows.UI.Core.CoreWindow") {
+        int owner=ProcessId(window);
+        try {
+          using (var process=System.Diagnostics.Process.GetProcessById(owner)) {
+            // The minimized onboarding CoreWindow can still own the foreground.
+            // Close only its verified process in this disposable runner session.
+            if (process.ProcessName=="WWAHost" && process.SessionId==session
+                && GetForegroundWindow()==window && ProcessId(window)==owner) {
+              process.Kill();
+              System.Threading.Interlocked.Increment(ref OnboardingDismissals);
+            }
+          }
+        } catch (ArgumentException) { }
+        catch (System.ComponentModel.Win32Exception) { }
+        catch (InvalidOperationException) { }
+        return;
+      }
+      if (windowClass!="CASCADIA_HOSTING_WINDOW_CLASS" || IsIconic(window)) return;
       var title=new System.Text.StringBuilder(512);
       GetWindowText(window,title,title.Capacity);
       if (IsHostedWslPrompt(name.ToString(),title.ToString()) && GetForegroundWindow()==window
@@ -901,16 +924,31 @@ function Test-Service-Menus {
     )
     [IO.File]::WriteAllText((Join-Path $ProfileRoot 'session.json'),'{"mode":"local","version":1}',$Utf8)
     [IO.File]::WriteAllText((Join-Path $ProfileRoot 'local_profile.json'),(@{version=1;services=$Services;workspaces=@()} | ConvertTo-Json -Depth 6),$Utf8)
-    foreach ($Mode in @('unified','classic','native')) {
+    foreach ($Mode in @('unified','classic','native','prewarmed')) {
       $Config=Read-Settings
       foreach ($Entry in @{
-        unifiedTitleBar=($Mode -ne 'classic'); prettyServiceContextMenu=($Mode -ne 'native');
-        preloadServices=$false; fetchMissingServiceIcons=$false; serviceZoomLevels=@{}; theme='dark'; closeToSystemTray=$false
+        unifiedTitleBar=($Mode -ne 'classic'); prettyServiceContextMenu=($Mode -ne 'native'); prewarmServiceContextMenu=($Mode -eq 'prewarmed');
+        performanceMode='balanced'; preloadServices=$false; fetchMissingServiceIcons=$false; serviceZoomLevels=@{}; theme='dark'; closeToSystemTray=$false
         adaptiveWebviewLifecycle=($Mode -eq 'unified')
       }.GetEnumerator()) { $Config | Add-Member -NotePropertyName $Entry.Key -NotePropertyValue $Entry.Value -Force }
       [IO.File]::WriteAllText($Settings,($Config | ConvertTo-Json -Depth 12),$Utf8)
       Start-Tauridium
       Wait-For { $null -ne (Find-Control 'REAL NATIVE SERVICE VIEW') } 'rendered native service document'
+      if ($Mode -eq 'prewarmed') {
+        $Diagnostics = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Tauridium\diagnostics'
+        Wait-For {
+          $Logs = @(Get-ChildItem -LiteralPath $Diagnostics -Filter ('startup-*-{0}.log' -f $script:Child.Id) -File -ErrorAction SilentlyContinue)
+          $Logs.Count -gt 0 -and (Select-String -LiteralPath $Logs.FullName -SimpleMatch 'event=service_menu.renderer.created ' -Quiet)
+        } 'styled menu renderer before any right-click'
+        Check ([ChromeNative]::GetForegroundWindow() -eq $script:Window) 'service menu pre-warming leaves Tauridium active'
+        Check ($null -eq (Visible-Service-Item 'Duplicate')) 'pre-warming leaves the service menu hidden'
+        Check-Caption
+        Open-Service-Menu
+        [Windows.Forms.SendKeys]::SendWait('{ESC}')
+        Wait-For { $null -eq (Visible-Service-Item 'Duplicate') } 'dismissed pre-warmed menu'
+        Check $true 'first right-click opens the pre-warmed styled menu'
+        Stop-Tauridium; continue
+      }
       if ($Mode -eq 'native') {
         Click-Service-Row
         Wait-For { [ChromeNative]::HasPopup($script:Child.Id) } 'system service menu preference'
@@ -1017,7 +1055,12 @@ function Test-Service-Menus {
 $DesktopGuard = $null
 try {
   if ($env:RUNNER_ARCH -eq 'ARM64') {
-    $DesktopGuard = [ChromeNative]::GuardHostedWslPrompt()
+    # Suppress the first-sign-in privacy experience for this disposable CI user.
+    # The guard handles a window that was already started by the runner image.
+    $PrivacyPolicy = 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+    if (-not (Test-Path -LiteralPath $PrivacyPolicy)) { New-Item -Path $PrivacyPolicy -Force | Out-Null }
+    New-ItemProperty -LiteralPath $PrivacyPolicy -Name DisablePrivacyExperience -PropertyType DWord -Value 1 -Force | Out-Null
+    $DesktopGuard = [ChromeNative]::GuardHostedDesktopPrompts()
   }
   Start-Tauridium
   Check-Menu-Mode $true 'older settings default to a unified title bar'
@@ -1109,6 +1152,7 @@ try {
   if ($null -ne $DesktopGuard) {
     $DesktopGuard.Dispose()
     Write-Host "Hosted WSL prompt minimize requests: $([ChromeNative]::WslPromptRequests)"
+    Write-Host "Hosted onboarding dismissals: $([ChromeNative]::OnboardingRequests)"
   }
   [ChromeNative]::SetThreadDpiAwarenessContext($PreviousDpiContext) | Out-Null
   if ($script:Child -and -not $script:Child.HasExited) {

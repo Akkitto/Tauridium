@@ -58,6 +58,16 @@
     }
   }
 
+  let savingServiceMenu = $state(false);
+  async function saveServiceMenuSetting(key: keyof AppSettings, value: unknown) {
+    savingServiceMenu = true;
+    try {
+      await saveAppSetting(key, value);
+    } finally {
+      savingServiceMenu = false;
+    }
+  }
+
   let previewMode = $state<number | null>(null);
   let performanceBusy = $state(false);
   let pendingMode: AppSettings["performanceMode"] | null = null;
@@ -110,7 +120,7 @@
                 <div class="setting-card setting-card-stack" id="settings-option-performanceMode">
                   <label for="performance-mode" class="setting-label">Performance mode</label>
                   <input id="performance-mode" class="performance-slider" type="range" min="0" max="2" step="1"
-                    value={previewMode ?? modeIndex} aria-valuetext={selectedMode.label}
+                    value={previewMode ?? modeIndex} aria-valuetext={selectedMode.label} disabled={savingServiceMenu}
                     aria-describedby="performance-mode-help" aria-busy={performanceBusy}
                     oninput={(event) => (previewMode = event.currentTarget.valueAsNumber)}
                     onchange={(event) => commitPerformanceMode(event.currentTarget)} />
@@ -123,7 +133,7 @@
                 </div>
                 <details class="performance-details">
                   <summary>Fine-tuning</summary>
-                  <p class="settings-note">Choosing a preset resets these options. Only loaded services can check for notifications.</p>
+                  <p class="settings-note">Choosing a preset resets service preloading, notification checks, icon fetching, and automatic suspension. Only loaded services can check for notifications.</p>
                   <fieldset class="performance-options" disabled={performanceBusy || appSettings.performanceMode === "performance"} aria-label="Background work options">
                     <SettingsToggle
                       label={"Preload services"}
@@ -185,20 +195,28 @@
                       </div>
                     </fieldset>
                   {/if}
+                  <fieldset class="performance-options" disabled={performanceBusy || savingServiceMenu} aria-label="Service context menu options">
+                    <SettingsToggle
+                      label={"Use styled service context menu"}
+                      description={"Use Tauridium's styled right-click menu. Turn off to use the native system menu."}
+                      settingKey={"prettyServiceContextMenu"}
+                      checked={appSettings.prettyServiceContextMenu}
+                      onsave={saveServiceMenuSetting}
+                    />
+                    <SettingsToggle
+                      label={"Pre-warm the service context menu"}
+                      description={!appSettings.prettyServiceContextMenu
+                        ? "Available with the styled service context menu."
+                        : appSettings.performanceMode === "performance"
+                          ? "Performance mode loads the styled menu on the first right-click."
+                          : "Load the styled menu shortly after startup so the first right-click opens faster."}
+                      settingKey={"prewarmServiceContextMenu"}
+                      checked={appSettings.prettyServiceContextMenu && appSettings.performanceMode !== "performance" && appSettings.prewarmServiceContextMenu}
+                      disabled={!appSettings.prettyServiceContextMenu || appSettings.performanceMode === "performance"}
+                      onsave={saveServiceMenuSetting}
+                    />
+                  </fieldset>
                 </details>
-              </section>
-
-              <section class="settings-section" aria-labelledby="settings-advanced-context-menu">
-                <div class="section-heading"><h3 id="settings-advanced-context-menu">Service context menu</h3><p>Choose Tauridium's styled menu or the native system menu. Both stay above service webviews.</p></div>
-                <div class="settings-list">
-                  <SettingsToggle
-                    label={"Use original service context menu"}
-                    description={"Enabled by default. Keeps Tauridium's styled right-click menu above embedded services. Disable this to use the native system menu."}
-                    settingKey={"prettyServiceContextMenu"}
-                    checked={appSettings.prettyServiceContextMenu}
-                    onsave={saveAppSetting}
-                  />
-                </div>
               </section>
               <section class="settings-section" aria-labelledby="settings-advanced-sidebar-order">
                 <div class="section-heading"><h3 id="settings-advanced-sidebar-order">Sidebar service ordering</h3><p>Control whether services can be rearranged directly from the sidebar.</p></div>
