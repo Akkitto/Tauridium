@@ -65,12 +65,12 @@ public static class ChromeNative {
     return GetForegroundWindow()!=window || ProcessId(window)!=owner || !IsWindowVisible(window) || IsIconic(window);
   }
   private static readonly string WslPromptTitle=System.IO.Path.Combine(Environment.SystemDirectory,"wsl.exe");
-  private static int WslPromptMinimizeRequests, OnboardingMinimizeRequests;
+  private static int WslPromptMinimizeRequests, OnboardingDismissals;
   public static int WslPromptRequests {
     get { return System.Threading.Volatile.Read(ref WslPromptMinimizeRequests); }
   }
   public static int OnboardingRequests {
-    get { return System.Threading.Volatile.Read(ref OnboardingMinimizeRequests); }
+    get { return System.Threading.Volatile.Read(ref OnboardingDismissals); }
   }
   public static bool IsHostedWslPrompt(string windowClass,string title) {
     return windowClass=="CASCADIA_HOSTING_WINDOW_CLASS"
@@ -78,11 +78,13 @@ public static class ChromeNative {
        || String.Equals(title,"Administrator: "+WslPromptTitle,StringComparison.OrdinalIgnoreCase));
   }
   public static IDisposable GuardHostedDesktopPrompts() {
-    // The ARM64 hosted image can put its onboarding window or WSL update
-    // prompt above the test window after preflight. runner-images issue #14264.
+    // A GitHub-hosted ARM64 runner can open first-sign-in onboarding and
+    // WSL update prompts during GUI tests. See runner-images #14069 and #14264.
+    int session;
+    using (var current=System.Diagnostics.Process.GetCurrentProcess()) session=current.SessionId;
     return new System.Threading.Timer(delegate {
       IntPtr window=GetForegroundWindow();
-      if (window==IntPtr.Zero || IsIconic(window)) return;
+      if (window==IntPtr.Zero) return;
       var name=new System.Text.StringBuilder(128);
       GetClassName(window,name,name.Capacity);
       string windowClass=name.ToString();
@@ -90,9 +92,12 @@ public static class ChromeNative {
         int owner=ProcessId(window);
         try {
           using (var process=System.Diagnostics.Process.GetProcessById(owner)) {
-            if (process.ProcessName=="WWAHost" && GetForegroundWindow()==window
-                && ProcessId(window)==owner && ShowWindowAsync(window,11)) {
-              System.Threading.Interlocked.Increment(ref OnboardingMinimizeRequests);
+            // The minimized onboarding CoreWindow can still own the foreground.
+            // Close only its verified process in this disposable runner session.
+            if (process.ProcessName=="WWAHost" && process.SessionId==session
+                && GetForegroundWindow()==window && ProcessId(window)==owner) {
+              process.Kill();
+              System.Threading.Interlocked.Increment(ref OnboardingDismissals);
             }
           }
         } catch (ArgumentException) { }
@@ -100,7 +105,7 @@ public static class ChromeNative {
         catch (InvalidOperationException) { }
         return;
       }
-      if (windowClass!="CASCADIA_HOSTING_WINDOW_CLASS") return;
+      if (windowClass!="CASCADIA_HOSTING_WINDOW_CLASS" || IsIconic(window)) return;
       var title=new System.Text.StringBuilder(512);
       GetWindowText(window,title,title.Capacity);
       if (IsHostedWslPrompt(name.ToString(),title.ToString()) && GetForegroundWindow()==window
@@ -1050,6 +1055,11 @@ function Test-Service-Menus {
 $DesktopGuard = $null
 try {
   if ($env:RUNNER_ARCH -eq 'ARM64') {
+    # Suppress the first-sign-in privacy experience for this disposable CI user.
+    # The guard handles a window that was already started by the runner image.
+    $PrivacyPolicy = 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+    if (-not (Test-Path -LiteralPath $PrivacyPolicy)) { New-Item -Path $PrivacyPolicy -Force | Out-Null }
+    New-ItemProperty -LiteralPath $PrivacyPolicy -Name DisablePrivacyExperience -PropertyType DWord -Value 1 -Force | Out-Null
     $DesktopGuard = [ChromeNative]::GuardHostedDesktopPrompts()
   }
   Start-Tauridium
@@ -1142,7 +1152,7 @@ try {
   if ($null -ne $DesktopGuard) {
     $DesktopGuard.Dispose()
     Write-Host "Hosted WSL prompt minimize requests: $([ChromeNative]::WslPromptRequests)"
-    Write-Host "Hosted onboarding minimize requests: $([ChromeNative]::OnboardingRequests)"
+    Write-Host "Hosted onboarding dismissals: $([ChromeNative]::OnboardingRequests)"
   }
   [ChromeNative]::SetThreadDpiAwarenessContext($PreviousDpiContext) | Out-Null
   if ($script:Child -and -not $script:Child.HasExited) {
