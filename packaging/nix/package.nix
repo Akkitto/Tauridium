@@ -68,10 +68,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
   cargoRoot = "src-tauri";
   buildAndTestSubdir = finalAttrs.cargoRoot;
   cargoDepsName = "tauridium";
-  cargoHash = "sha256-4G7eLoZIEizLITr6j5P/paVmnWErpcOUpszv3oMnUfE=";
+  cargoHash = "sha256-suynQMLEZUmq7Z8G5AAYHidu/Vm105KnwPsNt4Tl/jE=";
   npmDeps = fetchNpmDeps {
     inherit (finalAttrs) src;
-    hash = "sha256-oQQpZHgKbtWsBrgefq/HxYFdjYpLDfGrZFAqRjw7AF0=";
+    hash = "sha256-2O4TA7zTeSvxin6uip+S6BYtqTaf5mEL7EQxYDQutxM=";
   };
   npmRoot = ".";
   env.npm_config_ignore_scripts = "true";
