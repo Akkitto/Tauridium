@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0-rc.4] - 2026-12-21
+
+- Open the styled service menu faster in Feature and Balanced with optional pre-warming.
+- Choose the styled or native service menu in Settings → Advanced → Performance → Fine-tuning.
+  Performance loads the styled menu on demand. Switching to native releases the styled menu’s renderer.
+- Match the Backup schedule and retention dropdowns to the app theme.
+- Keep the Windows unified title bar in sync with the current title during startup.
+
 ## [1.1.0-rc.3] - 2026-12-13
 
 - Open Downloads from the Navigate menu by default so the service list uses the full sidebar.
