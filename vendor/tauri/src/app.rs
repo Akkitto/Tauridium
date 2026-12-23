@@ -2463,12 +2463,30 @@ tauri::Builder::default()
       msg_hook: {
         let menus = manager.menu.menus.clone();
         Some(Box::new(move |msg| {
-          use windows::Win32::UI::WindowsAndMessaging::{HACCEL, MSG, TranslateAcceleratorW};
+          use windows::Win32::UI::WindowsAndMessaging::{
+            GA_ROOT, GetAncestor, GetMenu, HACCEL, MSG, TranslateAcceleratorW, WM_KEYDOWN, WM_KEYUP,
+            WM_SYSKEYDOWN, WM_SYSKEYUP,
+          };
           unsafe {
             let msg = msg as *const MSG;
+            if !matches!(
+              (*msg).message,
+              WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP
+            ) {
+              return false;
+            }
+            // In classic mode a WebView child can receive the queued input, but
+            // the top-level window owns the menu and handles its WM_COMMAND.
+            let input_window = (*msg).hwnd;
+            let root = GetAncestor(input_window, GA_ROOT);
+            let target = if GetMenu(root).0.is_null() {
+              input_window
+            } else {
+              root
+            };
             for menu in menus.lock().unwrap().values() {
               let translated =
-                TranslateAcceleratorW((*msg).hwnd, HACCEL(menu.inner().haccel() as _), msg);
+                TranslateAcceleratorW(target, HACCEL(menu.inner().haccel() as _), msg);
               if translated == 1 {
                 return true;
               }
