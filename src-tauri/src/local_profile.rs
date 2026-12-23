@@ -30,7 +30,7 @@ impl Default for LocalProfile {
 }
 
 impl LocalProfile {
-    fn validate_version(mut profile: Self) -> Result<Self, String> {
+    fn validate(mut profile: Self) -> Result<Self, String> {
         if profile.version == 0 {
             profile.version = PROFILE_VERSION;
         }
@@ -40,15 +40,35 @@ impl LocalProfile {
                 profile.version
             ));
         }
+        profile.validate_backup_integrity()?;
+        for service in &mut profile.services {
+            if let Some(fields) = service.as_object_mut() {
+                let custom_website =
+                    fields.get("recipeId").and_then(Value::as_str) == Some("custom-website");
+                let has_website = fields
+                    .get("customUrl")
+                    .and_then(Value::as_str)
+                    .and_then(|url| reqwest::Url::parse(url.trim()).ok())
+                    .is_some_and(|url| matches!(url.scheme(), "http" | "https"));
+                let has_icon = fields
+                    .get("iconUrl")
+                    .and_then(Value::as_str)
+                    .is_some_and(|icon| !icon.trim().is_empty());
+                // Older backups may contain URL-only services without the preference
+                // that Tauridium sets when creating a custom website.
+                if custom_website && has_website && !has_icon && !fields.contains_key("useFavicon")
+                {
+                    fields.insert("useFavicon".into(), Value::Bool(true));
+                }
+            }
+        }
         Ok(profile)
     }
 
     pub(crate) fn from_value(value: Value) -> Result<Self, String> {
         let profile: Self = serde_json::from_value(value)
             .map_err(|error| format!("Unable to parse local profile: {error}"))?;
-        let profile = Self::validate_version(profile)?;
-        profile.validate_backup_integrity()?;
-        Ok(profile)
+        Self::validate(profile)
     }
 
     fn validate_backup_integrity(&self) -> Result<(), String> {
@@ -114,9 +134,7 @@ impl LocalProfile {
         };
         let profile: Self = serde_json::from_str(&text)
             .map_err(|error| format!("Unable to parse local profile: {error}"))?;
-        let profile = Self::validate_version(profile)?;
-        profile.validate_backup_integrity()?;
-        Ok(profile)
+        Self::validate(profile)
     }
 
     pub(crate) fn save(&self, path: &Path) -> Result<(), String> {
@@ -404,6 +422,35 @@ mod tests {
         assert_eq!(loaded.services_value(), profile.services_value());
         assert_eq!(loaded.workspaces_value(), profile.workspaces_value());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn legacy_url_only_services_default_to_website_icons_when_imported_or_loaded() {
+        let input = json!({
+            "services": [
+                {"id": "legacy", "recipeId": "custom-website", "customUrl": "https://example.org"},
+                {"id": "disabled", "recipeId": "custom-website", "customUrl": "https://example.org", "useFavicon": false},
+                {"id": "assigned", "recipeId": "custom-website", "customUrl": "https://example.org", "iconUrl": "/assigned.png"},
+                {"id": "recipe", "recipeId": "other", "customUrl": "https://example.org"},
+                {"id": "no-url", "recipeId": "custom-website"},
+            ]
+        });
+        let mut expected = input["services"].clone();
+        expected[0]["useFavicon"] = json!(true);
+        assert_eq!(
+            LocalProfile::from_value(input.clone())
+                .unwrap()
+                .services_value(),
+            expected
+        );
+
+        let root = std::env::temp_dir().join(format!("tauridium-local-profile-{}", new_id()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("profile.json");
+        fs::write(&path, input.to_string()).unwrap();
+        let loaded = LocalProfile::load(&path);
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(loaded.unwrap().services_value(), expected);
     }
 
     #[test]

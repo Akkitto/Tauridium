@@ -1,9 +1,8 @@
 # Tauridium patch to Tauri 2.12.4
 
-This directory is the upstream `tauri` crate version 2.12.4 with one intentionally
-small temporary patch for Tauridium.
+This directory is the upstream `tauri` crate version 2.12.4 with local patches for Tauridium.
 
-## Temporary patch
+## Temporary patch for hosted Proton compatibility
 
 Tauri's document-start runtime marker is normally defined as a non-configurable
 `window.isTauri === true` property. Tauridium changes only the property's
@@ -29,3 +28,12 @@ Tauri marker alone:
 5. remove the corresponding 0.7.5 regression invariants.
 
 Do not expand this patch into a general hosted-site compatibility layer.
+Keep the vendored crate while any other patch described here is still needed.
+
+## Windows native menu accelerators
+
+When a child WebView receives keyboard input and its root window owns a visible
+classic menu, the message hook sends translated menu commands to that root.
+The native menu's window procedure owns command dispatch. The existing dispatch
+path still handles windows without a native menu. The production Windows smoke
+test exercises the Settings shortcut in unified and classic modes.

@@ -1,6 +1,6 @@
 import { ownValue, setOwnValue } from "../settingsMaps";
 import { normalizeWebsiteUrl, serviceLabel, paged } from "../ui";
-import { closeService, hideServices, setServiceFlags, updateService, fetchServiceIconUrl, createWorkspace, updateWorkspace, deleteWorkspace, setAppSettings, type Service, type Workspace, type AppSettings, type ServiceCustomUrlTemplate } from "../api";
+import { closeService, hideServices, setServiceFlags, updateService, getServiceIcon, fetchServiceIconUrl, createWorkspace, updateWorkspace, deleteWorkspace, setAppSettings, type Service, type Workspace, type AppSettings, type ServiceCustomUrlTemplate } from "../api";
 import type { AppView } from "../navigation";
 
 export interface ServiceEditorHost {
@@ -15,7 +15,7 @@ export interface ServiceEditorHost {
   error: string | null;
   failedIcons: Set<string>;
   readonly iconFetchAttempted: Set<string>;
-  readonly loadServiceIcon: (service: Service, force?: boolean, report?: boolean, preferWebsiteIcon?: boolean) => Promise<void>;
+  readonly loadServiceIcon: (service: Service) => Promise<void>;
   readonly preferredWebsiteIcon: (service: Service) => string | null;
   readonly reconcileSavedOrders: () => Promise<void>;
   readonly refreshNativeServicesMenu: () => Promise<void>;
@@ -67,7 +67,8 @@ export function createServiceEditorController(host: ServiceEditorHost) {
 
   let serviceIconUrlDraft = $state("");
 
-  let serviceIconUrlBusy = $state(false);
+  let pendingIconAction = $state<"refetch" | "custom" | null>(null);
+  let savingServiceSettings = $state(false);
 
   const serviceWorkspaceJoinedCount = $derived.by(() => {
     const serviceId = settingsSvc?.id;
@@ -119,30 +120,65 @@ export function createServiceEditorController(host: ServiceEditorHost) {
     return host.appSettings.sandboxes.find((sandbox) => sandbox.id === sandboxId)?.name ?? "Isolated";
   });
 
+  function applyWebsiteIcon(serviceId: string, icon: string) {
+    host.serviceIcons = { ...host.serviceIcons, [serviceId]: icon };
+    const nextFailed = new Set(host.failedIcons);
+    nextFailed.delete(serviceId);
+    host.failedIcons = nextFailed;
+    host.iconFetchAttempted.add(`${serviceId}:website`);
+  }
+
+  async function refetchWebsiteIcon() {
+    if (!settingsSvc || pendingIconAction || savingServiceSettings) return;
+    const serviceId = settingsSvc.id;
+    const savedService = host.services.find((service) => service.id === serviceId);
+    if (!savedService) return;
+
+    pendingIconAction = "refetch";
+    host.error = null;
+    try {
+      const icon = await getServiceIcon(savedService, true, true);
+      if (!icon) {
+        host.showToast(`No website icon found for ${serviceLabel(savedService)}.`);
+        return;
+      }
+
+      if (savedService.useFavicon !== true) {
+        await updateService(serviceId, { useFavicon: true });
+        host.services = host.services.map((service) =>
+          service.id === serviceId ? { ...service, useFavicon: true } : service,
+        );
+      }
+      if (settingsSvc?.id === serviceId) settingsSvc = { ...settingsSvc, useFavicon: true };
+      applyWebsiteIcon(serviceId, icon);
+      host.showToast(`Refetched icon for ${serviceLabel(savedService)}.`, "success");
+    } catch (err) {
+      host.error = `Unable to refetch icon for ${serviceLabel(savedService)}: ${err}`;
+    } finally {
+      pendingIconAction = null;
+    }
+  }
+
   async function assignServiceIconFromUrl() {
-    if (!settingsSvc || serviceIconUrlBusy) return;
+    if (!settingsSvc || pendingIconAction || savingServiceSettings) return;
     const serviceId = settingsSvc.id;
     const sourceUrl = normalizeWebsiteUrl(serviceIconUrlDraft);
     if (!sourceUrl) return;
 
-    serviceIconUrlBusy = true;
+    pendingIconAction = "custom";
     host.error = null;
     try {
       if (settingsSvc.useFavicon !== true) {
         await updateService(serviceId, { useFavicon: true });
-        settingsSvc = { ...settingsSvc, useFavicon: true };
+        if (settingsSvc?.id === serviceId) settingsSvc = { ...settingsSvc, useFavicon: true };
         host.services = host.services.map((service) =>
           service.id === serviceId ? { ...service, useFavicon: true } : service,
         );
       }
 
       const icon = await fetchServiceIconUrl(serviceId, sourceUrl);
-      host.serviceIcons = { ...host.serviceIcons, [serviceId]: icon };
-      const nextFailed = new Set(host.failedIcons);
-      nextFailed.delete(serviceId);
-      host.failedIcons = nextFailed;
-      host.iconFetchAttempted.add(`${serviceId}:website`);
-      serviceIconUrlDraft = "";
+      applyWebsiteIcon(serviceId, icon);
+      if (settingsSvc?.id === serviceId) serviceIconUrlDraft = "";
       host.showServiceSettingsSaved(serviceId);
     } catch (err) {
       const { [serviceId]: _, ...remainingIcons } = host.serviceIcons;
@@ -155,7 +191,7 @@ export function createServiceEditorController(host: ServiceEditorHost) {
       if (settingsSvc?.id === serviceId && settingsSvc.useFavicon === true) {
         try {
           await updateService(serviceId, { useFavicon: false });
-          settingsSvc = { ...settingsSvc, useFavicon: false };
+          if (settingsSvc?.id === serviceId) settingsSvc = { ...settingsSvc, useFavicon: false };
           host.services = host.services.map((service) =>
             service.id === serviceId ? { ...service, useFavicon: false } : service,
           );
@@ -166,7 +202,7 @@ export function createServiceEditorController(host: ServiceEditorHost) {
       }
       host.error = `Unable to fetch custom icon: ${err}. The service is using its default icon.`;
     } finally {
-      serviceIconUrlBusy = false;
+      pendingIconAction = null;
     }
   }
 
@@ -185,7 +221,6 @@ export function createServiceEditorController(host: ServiceEditorHost) {
     serviceSandboxQuery = "";
     serviceSandboxPage = 0;
     serviceIconUrlDraft = "";
-    serviceIconUrlBusy = false;
     svcDirty = false;
     svcReload = false;
     host.view = "svcSettings";
@@ -304,28 +339,34 @@ export function createServiceEditorController(host: ServiceEditorHost) {
   }
 
   async function saveServiceSettings() {
-    host.error = null;
-    const needsServiceSave = svcDirty || svcReload;
-    if (needsServiceSave) {
-      const saved = await persistService(svcReload);
-      if (!saved) return;
-      svcDirty = false;
-    }
-    if (settingsSvc && serviceTemplateDirty) {
-      try {
-        host.appSettings = await setAppSettings({
-          serviceCustomUrlTemplates: {
-            ...host.appSettings.serviceCustomUrlTemplates,
-            [settingsSvc.id]: { ...serviceTemplateDraft },
-          },
-        });
-        serviceTemplateDirty = false;
-      } catch (err) {
-        host.error = `Unable to save custom URL placeholders: ${err}`;
-        return;
+    if (pendingIconAction || savingServiceSettings) return;
+    savingServiceSettings = true;
+    try {
+      host.error = null;
+      const needsServiceSave = svcDirty || svcReload;
+      if (needsServiceSave) {
+        const saved = await persistService(svcReload);
+        if (!saved) return;
+        svcDirty = false;
       }
+      if (settingsSvc && serviceTemplateDirty) {
+        try {
+          host.appSettings = await setAppSettings({
+            serviceCustomUrlTemplates: {
+              ...host.appSettings.serviceCustomUrlTemplates,
+              [settingsSvc.id]: { ...serviceTemplateDraft },
+            },
+          });
+          serviceTemplateDirty = false;
+        } catch (err) {
+          host.error = `Unable to save custom URL placeholders: ${err}`;
+          return;
+        }
+      }
+      svcReload = false;
+    } finally {
+      savingServiceSettings = false;
     }
-    svcReload = false;
   }
 
   function serviceShortcutCaptureMode(serviceId: string): "inherit" | "tauridium" | "website" {
@@ -417,7 +458,9 @@ export function createServiceEditorController(host: ServiceEditorHost) {
     saveServiceTemplateField,
     saveSetting,
     saveText,
-    get serviceIconUrlBusy() { return serviceIconUrlBusy; },
+    get pendingIconAction() { return pendingIconAction; },
+    get savingServiceSettings() { return savingServiceSettings; },
+    refetchWebsiteIcon,
     get serviceIconUrlDraft() { return serviceIconUrlDraft; },
     set serviceIconUrlDraft(value: typeof serviceIconUrlDraft) { serviceIconUrlDraft = value; },
     get serviceSandboxCandidates() { return serviceSandboxCandidates; },

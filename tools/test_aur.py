@@ -8,6 +8,7 @@ from pathlib import Path
 import stat
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -50,6 +51,20 @@ class ArchPackagingTests(unittest.TestCase):
       with self.subTest(guard=guard):
         self.assertIn(guard, aur.SOURCE_FILES)
         self.assertTrue((aur.ROOT / guard).is_file())
+
+  def test_source_inventory_can_import_the_arch_builder(self):
+    with tempfile.TemporaryDirectory() as temporary:
+      tools = Path(temporary) / "tools"
+      tools.mkdir()
+      for name in sorted(aur.SOURCE_FILES):
+        if name.startswith("tools/") and name.endswith(".py"):
+          source = aur.ROOT / name
+          (tools / source.name).write_bytes(source.read_bytes())
+      subprocess.run(
+        [sys.executable, "-I", "-c",
+         "import sys; sys.path.insert(0, sys.argv[1]); import arch_build", str(tools)],
+        check=True, cwd=temporary,
+      )
 
   def test_namcap_error_findings_are_fatal_even_on_zero_exit(self):
     with mock.patch.object(arch_namcap.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "tauridium E: missing license\n", "")):

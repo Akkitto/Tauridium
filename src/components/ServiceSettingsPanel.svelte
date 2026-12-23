@@ -25,7 +25,6 @@
     handleClearCache: (s: Service) => Promise<void>;
     handleDelete: (s: Service) => Promise<void>;
     inheritedDownloadPreference: () => DownloadPreferenceOverride;
-    loadServiceIcon: (service: Service, force?: boolean, report?: boolean, preferWebsiteIcon?: boolean) => Promise<void>;
     markWorkspaceIconFailed: (workspaceId: string) => void;
     osKind: "mac" | "win" | "linux";
     sandboxAssignmentBusy: boolean;
@@ -62,7 +61,6 @@
     handleClearCache,
     handleDelete,
     inheritedDownloadPreference,
-    loadServiceIcon,
     markWorkspaceIconFailed,
     osKind,
     sandboxAssignmentBusy,
@@ -121,7 +119,7 @@
           <div class="panel-head">
             <h2>Settings — {serviceLabel(settingsSvc)}</h2>
             <span class="head-actions">
-              <button class="primary sm" disabled={!serviceEditor.svcDirty && !serviceEditor.serviceTemplateDirty} onclick={serviceEditor.saveServiceSettings}>
+              <button class="primary sm" disabled={serviceEditor.pendingIconAction !== null || serviceEditor.savingServiceSettings || (!serviceEditor.svcDirty && !serviceEditor.serviceTemplateDirty)} onclick={serviceEditor.saveServiceSettings}>
                 {serviceEditor.svcDirty || serviceEditor.serviceTemplateDirty ? "Save changes" : "Saved"}
               </button>
               <button class="link" onclick={() => void serviceEditor.closeServiceSettings()}>✕ close</button>
@@ -537,11 +535,14 @@
             description={"Prefer this service's cached website icon over its recipe icon. Tauridium fetches it once and reuses the persistent local cache."}
             settingKey={"useFavicon"}
             checked={settingsSvc.useFavicon === true}
+            disabled={serviceEditor.pendingIconAction !== null || serviceEditor.savingServiceSettings}
             onsave={serviceEditor.saveSetting}
           />
           <div class="setrow">
-            <div><strong>Website icon cache</strong><p class="desc">Discard the cached result and fetch this service's current website icon again.</p></div>
-            <button class="secondary sm" onclick={() => settingsSvc && loadServiceIcon(settingsSvc, true, true, true)}>Refetch icon</button>
+            <div><strong>Website icon cache</strong><p class="desc">Fetch the icon from this service’s saved website address and use it in the sidebar.</p></div>
+            <button class="secondary sm" disabled={serviceEditor.pendingIconAction !== null || serviceEditor.savingServiceSettings} onclick={serviceEditor.refetchWebsiteIcon}>
+              {serviceEditor.pendingIconAction === "refetch" ? "Fetching…" : "Refetch icon"}
+            </button>
           </div>
           <div class="setrow">
             <label class="block">
@@ -550,7 +551,7 @@
                 <input
                   bind:value={serviceEditor.serviceIconUrlDraft}
                   placeholder="example.com or https://example.com/path/icon.svg"
-                  disabled={serviceEditor.serviceIconUrlBusy}
+                  disabled={serviceEditor.pendingIconAction !== null || serviceEditor.savingServiceSettings}
                   onkeydown={(event) => {
                     if (event.key === "Enter") {
                       event.preventDefault();
@@ -558,8 +559,8 @@
                     }
                   }}
                 />
-                <button class="secondary sm" disabled={serviceEditor.serviceIconUrlBusy || !serviceEditor.serviceIconUrlDraft.trim()} onclick={serviceEditor.assignServiceIconFromUrl}>
-                  {serviceEditor.serviceIconUrlBusy ? "Fetching…" : "Use icon"}
+                <button class="secondary sm" disabled={serviceEditor.pendingIconAction !== null || serviceEditor.savingServiceSettings || !serviceEditor.serviceIconUrlDraft.trim()} onclick={serviceEditor.assignServiceIconFromUrl}>
+                  {serviceEditor.pendingIconAction === "custom" ? "Fetching…" : "Use icon"}
                 </button>
               </div>
             </label>

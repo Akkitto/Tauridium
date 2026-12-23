@@ -1066,32 +1066,24 @@
     return failedIcons.has(service.id) && preferredWebsiteIcon(service) === null;
   }
 
-  async function loadServiceIcon(
-    service: Service,
-    force = false,
-    report = false,
-    preferWebsiteIcon = service.useFavicon === true,
-  ) {
-    const iconKey = `${service.id}:${preferWebsiteIcon ? "website" : "default"}`;
+  async function loadServiceIcon(service: Service) {
+    const iconKey = `${service.id}:website`;
     // A cache-only miss must not suppress discovery if the user later enables it.
-    const cacheOnly = !force && (appSettings.performanceMode === "performance" || !appSettings.fetchMissingServiceIcons);
+    const cacheOnly = appSettings.performanceMode === "performance" || !appSettings.fetchMissingServiceIcons;
     const attemptKey = cacheOnly ? `${iconKey}:cache` : iconKey;
-    if (!force && (iconFetchAttempted.has(attemptKey) || (preferWebsiteIcon && ownValue(serviceIcons, service.id)))) return;
+    if (iconFetchAttempted.has(attemptKey) || ownValue(serviceIcons, service.id)) return;
     iconFetchAttempted.add(attemptKey);
     try {
-      const icon = await getServiceIcon(service, force, preferWebsiteIcon);
+      const icon = await getServiceIcon(service, false, true);
       if (icon) {
-        if (!force && ownValue(serviceIcons, service.id)) return;
+        if (ownValue(serviceIcons, service.id)) return;
         serviceIcons = { ...serviceIcons, [service.id]: icon };
         const next = new Set(failedIcons);
         next.delete(service.id);
         failedIcons = next;
-        if (report) showToast(`Refetched icon for ${serviceLabel(service)}.`);
-      } else if (report) {
-        showToast(`No website icon found for ${serviceLabel(service)}.`);
       }
-    } catch (err) {
-      if (report) error = `Unable to refetch icon for ${serviceLabel(service)}: ${err}`;
+    } catch {
+      // Automatic discovery failures leave the sidebar fallback in place.
     }
   }
 
@@ -1104,7 +1096,7 @@
   function markIconFailed(service: Service) {
     failedIcons = new Set(failedIcons).add(service.id);
     if (service.useFavicon === true) {
-      void loadServiceIcon(service, false, false, true);
+      void loadServiceIcon(service);
     }
   }
 
@@ -1758,7 +1750,7 @@
       await persistServiceIds(nextIds, previousIds);
       await Promise.all(services.map((candidate) => setServiceFlags(candidate).catch(() => {})));
       const duplicate = services.find((candidate) => candidate.id === newId) ?? null;
-      if (duplicate && service.useFavicon === true) await loadServiceIcon(duplicate, false, false, true);
+      if (duplicate && service.useFavicon === true) await loadServiceIcon(duplicate);
       if (duplicate && duplicate.isEnabled !== false) selectService(duplicate);
       showToast(`Duplicated ${serviceLabel(service)} as ${name}.`);
     } catch (err) {
@@ -3028,7 +3020,6 @@
         {handleClearCache}
         {handleDelete}
         {inheritedDownloadPreference}
-        {loadServiceIcon}
         {markWorkspaceIconFailed}
         {osKind}
         {sandboxAssignmentBusy}

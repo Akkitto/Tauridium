@@ -46,7 +46,7 @@ class Patch0410Tests(unittest.TestCase):
     self.assertIn("if (service.isLocalRecipe === true) patch.iconUrl = service.iconUrl ?? null", self.app)
     self.assertIn("if (service.useFavicon === true)", duplicate)
     self.assertIn("await copyServiceIconCache(service.id, newId)", duplicate)
-    self.assertIn("await loadServiceIcon(duplicate, false, false, true)", duplicate)
+    self.assertIn("await loadServiceIcon(duplicate)", duplicate)
     self.assertIn('invoke("copy_service_icon_cache"', self.api)
     self.assertIn("fn copy_service_icon_cache", self.main)
     self.assertIn("pub(crate) fn copy_cached", self.icons)

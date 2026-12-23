@@ -27,7 +27,10 @@ def test(directory: Path, kind: str = "source") -> None:
     try:
       run("docker", "cp", str(directory), container + ":/home/builder/package")
       run("docker", "exec", container, "mkdir", "/tmp/arch-test-tools")
-      for tool in ("arch_namcap.py", "arch_check.py", "nix_smoke.py", "appimage_audio_smoke.py", "linux_audio.py", "tauri_build.py"):
+      for tool in (
+        "arch_namcap.py", "arch_check.py", "nix_smoke.py", "appimage_audio_smoke.py",
+        "linux_audio.py", "tauri_build.py", "release_policy.py",
+      ):
         run("docker", "cp", str(ROOT / "tools" / tool), container + ":/tmp/arch-test-tools/" + tool)
       run("docker", "exec", container, "chown", "-R", "builder:builder", "/home/builder/package")
       run("docker", "exec", "--user", "builder", "--workdir", "/home/builder/package", container,
