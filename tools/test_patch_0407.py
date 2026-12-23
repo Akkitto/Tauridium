@@ -118,9 +118,11 @@ class Patch0407Tests(unittest.TestCase):
 
   def test_broken_recipe_icon_uses_cached_fallback_without_forcing_network(self) -> None:
     body = self.app.split('function markIconFailed', 1)[1].split('function openContextServiceSettings', 1)[0]
-    self.assertIn('loadServiceIcon(service, false, false, true)', body)
-    self.assertIn('`${service.id}:${preferWebsiteIcon ? \"website\" : \"default\"}`', self.app)
-    self.assertNotIn('loadServiceIcon(service, true', body)
+    self.assertIn('loadServiceIcon(service)', body)
+    load = self.app.split("async function loadServiceIcon", 1)[1].split("function hydrateServiceIcons", 1)[0]
+    self.assertIn('getServiceIcon(service, false, true)', load)
+    self.assertIn('cacheOnly ?', load)
+    self.assertNotIn('getServiceIcon(', body)
 
   def test_reload_shortcut_and_context_menu_share_optional_toast_path(self) -> None:
     self.assertIn('case "reloadService": if (activeService) void reloadServiceFromUi(activeService); break;', self.app)

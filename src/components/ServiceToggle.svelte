@@ -7,6 +7,7 @@
     description: string;
     settingKey: keyof Service;
     checked: boolean;
+    disabled?: boolean;
     onsave: (key: keyof Service, value: boolean) => void;
   }
   let {
@@ -15,6 +16,7 @@
     description,
     settingKey,
     checked,
+    disabled = false,
     onsave,
   }: Props = $props();
 </script>
@@ -25,6 +27,7 @@
         {id}
         type="checkbox"
         {checked}
+        {disabled}
         onchange={(e) => onsave(settingKey, e.currentTarget.checked)}
       />
       <span>{label}</span>

@@ -10,7 +10,7 @@ export interface WorkspaceEditorHost {
   error: string | null;
   failedWorkspaceIcons: Set<string>;
   readonly handleDeleteWorkspace: (ws: Workspace) => Promise<void>;
-  readonly loadServiceIcon: (service: Service, force?: boolean, report?: boolean, preferWebsiteIcon?: boolean) => Promise<void>;
+  readonly loadServiceIcon: (service: Service) => Promise<void>;
   readonly preferredWebsiteIcon: (service: Service) => string | null;
   readonly reloadWorkspaces: () => Promise<void>;
   readonly showToast: (message: string, tone?: "default" | "success") => void;
@@ -161,7 +161,7 @@ export function createWorkspaceEditorController(host: WorkspaceEditorHost) {
   async function assignManagedWorkspaceIconFromService(service: Service) {
     if (!managedWorkspace || managedWorkspaceBusy) return;
     if (service.useFavicon === true && !host.preferredWebsiteIcon(service)) {
-      await host.loadServiceIcon(service, false, false, true);
+      await host.loadServiceIcon(service);
     }
     await saveManagedWorkspaceIcon(host.displayedServiceIcon(service));
   }
