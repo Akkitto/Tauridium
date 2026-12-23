@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.1.0] - 2026-12-23
+
+### Added
+
+- Search Settings and find services across all workspaces. Copy a support report from About.
+- Reveal completed downloads in the file manager and reopen them from Recent Downloads.
+  Download history can be kept for the current session or across restarts.
+- Tune background work using Feature, Balanced and Performance presets. Service settings
+  explain why a WebView stays awake and which settings affect it.
+- Add built-in recipes and offer Tauridium Preview as a separate opt-in installation.
+
+### Changed
+
+- Reduce idle WebView2 work with visibility tracking, change-driven badges and
+  eligibility-aware preloading. Windows can suspend or hibernate explicitly eligible services.
+- Open Downloads from the Navigate menu by default. The sidebar button remains available in
+  Settings → Advanced → Downloads.
+- Choose the native or styled service menu under Performance fine-tuning. The styled menu can
+  pre-warm in Feature and Balanced so the first right-click opens faster.
+- Match the Backup schedule and retention dropdowns to the app theme.
+
+### Fixed
+
+- Honor URL overrides for services based on official recipes.
+- Restore sidebar icons for imported custom websites. A manual refetch saves the website icon
+  preference, and Performance reuses cached icons after restart.
+- Keep the Windows unified title bar current during startup and route classic menu shortcuts
+  to the window that owns them.
+
 ## [1.1.0-rc.4] - 2026-12-21
 
 - Open the styled service menu faster in Feature and Balanced with optional pre-warming.

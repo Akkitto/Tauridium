@@ -2,7 +2,7 @@
 
 This directory is the upstream `tauri` crate version 2.12.4 with local patches for Tauridium.
 
-## Hosted Proton compatibility
+## Temporary patch for hosted Proton compatibility
 
 Tauri's document-start runtime marker is normally defined as a non-configurable
 `window.isTauri === true` property. Tauridium changes only the property's
@@ -27,7 +27,7 @@ Tauri marker alone:
 4. restore the ordinary crates.io Tauri dependency and regenerate `Cargo.lock`;
 5. remove the corresponding 0.7.5 regression invariants.
 
-Do not expand the Proton patch into a general hosted-site compatibility layer.
+Do not expand this patch into a general hosted-site compatibility layer.
 Keep the vendored crate while any other patch described here is still needed.
 
 ## Windows native menu accelerators
